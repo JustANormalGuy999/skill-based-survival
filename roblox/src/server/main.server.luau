@@ -66,7 +66,6 @@ local changedRemote = remote("RemoteEvent", "ProfileChanged")
 local framesRemote = remote("RemoteEvent", "Frames")
 local tellRemote = remote("RemoteEvent", "Tell")
 local tutorialRemote = remote("RemoteEvent", "TutorialDone")
-local chatRemote = remote("RemoteEvent", "ChatLog")
 remotes.Parent = ReplicatedStorage
 
 ---------- profiles ----------
@@ -336,12 +335,6 @@ local function apply(message)
 		pushEffects()
 	elseif message.type == "profile" then
 		applyToPlayer(message.userId, message.op, message.value)
-	elseif message.type == "chat" then
-		for _, player in Players:GetPlayers() do
-			if isAdmin(player) then
-				chatRemote:FireClient(player, message.data)
-			end
-		end
 	elseif message.type == "announce" then
 		announceRemote:FireAllClients(message.data)
 	elseif message.type == "tell" then
@@ -681,28 +674,6 @@ adminRemote.OnServerInvoke = function(admin, action, target, value)
 		return "Unknown action."
 	end
 	return "Done."
-end
-
----------- chat log for the admin ----------
-local lastChat = {}
-
-local function listen(player)
-	player.Chatted:Connect(function(text)
-		local id = player.UserId
-		if os.clock() - (lastChat[id] or 0) < 1 then
-			return
-		end
-		lastChat[id] = os.clock()
-		-- Roblox requires chat to be filtered before anyone else is shown it
-		local clean = filtered(string.sub(text, 1, 200), id)
-		if clean then
-			broadcast({ type = "chat", data = { from = player.Name, text = clean } })
-		end
-	end)
-end
-Players.PlayerAdded:Connect(listen)
-for _, player in Players:GetPlayers() do
-	listen(player)
 end
 
 ---------- joining and leaving ----------

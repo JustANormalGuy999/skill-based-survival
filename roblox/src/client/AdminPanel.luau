@@ -19,18 +19,6 @@ local DURATIONS = { 10, 30, 60, 300 }
 
 local AdminPanel = {}
 AdminPanel.inbox = {} -- private messages sent to the admin
-AdminPanel.chat = {} -- chat from every server, since you joined
-local onChat
-
-remotes:WaitForChild("ChatLog").OnClientEvent:Connect(function(message)
-	table.insert(AdminPanel.chat, message)
-	if #AdminPanel.chat > 100 then
-		table.remove(AdminPanel.chat, 1)
-	end
-	if onChat then
-		onChat()
-	end
-end)
 
 -- screen: the admin Frame. context: { back, isSharing, setSharing }
 function AdminPanel.build(screen, context)
@@ -117,17 +105,8 @@ function AdminPanel.build(screen, context)
 			local m = AdminPanel.inbox[i]
 			line(`PRIVATE  {m.from}: {m.text}`, rgb(255, 212, 94))
 		end
-		for i = #AdminPanel.chat, 1, -1 do
-			local m = AdminPanel.chat[i]
-			line(`{m.from}: {m.text}`)
-		end
 		if rows == 0 then
-			line("Nothing yet. Chat from every server shows up here.", UI.muted)
-		end
-	end
-	onChat = function()
-		if tab == "chat" then
-			renderLog()
+			line("No messages yet. Messages players send you show up here.", UI.muted)
 		end
 	end
 
@@ -220,7 +199,7 @@ function AdminPanel.build(screen, context)
 					act("broadcast", box.Text)
 				end
 			end)
-			UI.label(body, "Chat from all servers (newest first)", 0, 48, 640, 22, 15)
+			UI.label(body, "Messages sent to you (newest first)", 0, 48, 640, 22, 15)
 			log = UI.scroll(body, 0, 76, 650, 364)
 			renderLog()
 		end
