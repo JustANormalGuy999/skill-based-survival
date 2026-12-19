@@ -4,7 +4,8 @@
   const $ = (id) => document.getElementById(id);
 
   const W = 960, H = 600;
-  const SIZE = 34, HALF = SIZE / 2;
+  const BASE_SIZE = 34;
+  let SIZE = BASE_SIZE, HALF = SIZE / 2;  // admin effects can shrink or grow the cube
   const GRAVITY = 2000, JUMP = 760, SPEED = 300;
   const DASH_SPEED = 1000, DASH_TIME = 0.14, DASH_COOLDOWN = 0.8;
   const DASH_SAFE = 0.25;     // invulnerable time: long enough to outlast one strike
@@ -30,7 +31,7 @@
       name: "Player" + Math.floor(1000 + Math.random() * 9000),
       color: "blue", hat: "none", trail: "none",
       ...saved,
-      stats: { runs: 0, best: 0, total: 0, jumps: 0, close: 0, bestRank: null, ...saved.stats },
+      stats: { runs: 0, best: 0, total: 0, jumps: 0, close: 0, bestRank: null, gifts: [], ...saved.stats },
     };
   }
   const profile = loadProfile();
@@ -91,8 +92,16 @@
     if (k === "jump" && !keys.jump) player.buffer = 0.12;
     keys[k] = true;
   }
+  // effects sent by an admin; a run touched by any of them does not count
+  const effects = new Map();   // kind -> time it ends
+  const has = (kind) => effects.get(kind) > performance.now();
+  let tainted = false, banned = false, statsAtStart = null;
+  const seenEnds = new Set();
+  // live watching: frames recorded for others, or the frame we are being shown
+  let recording = false, recorded = [], recordIn = 0, watched = null, watchedTrail = [], beforeWatch = "menu";
+
   function dash() {
-    if (state !== "play" || player.cooldown > 0) return;
+    if (state !== "play" || player.cooldown > 0 || has("nodash")) return;
     const held = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     if (held) player.facing = held;
     player.dashing = DASH_TIME;
@@ -157,6 +166,11 @@
   }
 
   function start() {
+    if (banned) return;
+    window.Game.onStart?.();
+    tainted = false;
+    statsAtStart = { jumps: profile.stats.jumps, close: profile.stats.close };
+    SIZE = BASE_SIZE; HALF = SIZE / 2;
     time = 0; spawnIn = 0.5; shake = 0;
     lasers = []; trail = []; particles = [];
     releaseAll();
@@ -169,7 +183,7 @@
 
   // ---------- lasers ----------
   // A laser is an endless line through (x, y) at angle a.
-  function spawnLaser() {
+  function spawnLaser(fake = false) {
     const roll = Math.random();
     const type = roll < 0.36 ? "h" : roll < 0.7 ? "v" : "d";
     const aimed = Math.random() < 0.75;
@@ -179,7 +193,7 @@
     const a = type === "h" ? 0 : type === "v" ? Math.PI / 2 :
       (Math.random() < 0.5 ? 1 : -1) * rand(0.6, 0.95);
     const warn = Math.max(0.4, 0.7 - time * 0.005);
-    lasers.push({ x: tx, y: ty, a, age: 0, warn, closest: Infinity, scored: false });
+    lasers.push({ x: tx, y: ty, a, age: 0, warn, closest: Infinity, scored: false, fake });
   }
 
   // Gap between the beam's edge and the cube's edge. Negative means they overlap.
@@ -194,6 +208,12 @@
   // ---------- update ----------
   function update(dt) {
     clock += dt;
+    recordIn -= dt;
+    if (recording && recordIn <= 0) {
+      recordIn = 1 / 16;
+      recorded.push(snapshot());
+      if (recorded.length > 24) recorded.shift();
+    }
     shake = Math.max(0, shake - dt * 30);
     for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 900 * dt; p.life -= dt; }
     particles = particles.filter((p) => p.life > 0);
@@ -206,6 +226,14 @@
     }
     if (state !== "play") return;
 
+    if ([...effects.keys()].some(has)) tainted = true;
+    const size = BASE_SIZE * (has("tiny") ? 0.55 : has("giant") ? 1.8 : 1);
+    if (size !== SIZE) {
+      player.y += (SIZE - size) / 2;  // keep the feet where they are
+      SIZE = size; HALF = size / 2;
+    }
+    const laserRate = has("fast") ? 2 : 1;
+
     time += dt;
     $("timer").textContent = time.toFixed(2);
 
@@ -214,18 +242,20 @@
     if (move && player.dashing <= 0) player.facing = move;
     player.cooldown -= dt;
     player.safe -= dt;
-    player.vx = player.dashing > 0 ? player.facing * DASH_SPEED : move * SPEED;
+    const steer = has("flip") ? -move : move;
+    if (player.dashing <= 0 && steer) player.facing = steer;
+    player.vx = player.dashing > 0 ? player.facing * DASH_SPEED : steer * SPEED * (has("halfspeed") ? 0.5 : 1);
     player.buffer -= dt;
     player.coyote = player.grounded ? 0.09 : player.coyote - dt;
     if (player.buffer > 0 && player.coyote > 0) {
-      player.vy = -JUMP;
+      player.vy = -JUMP * (has("bouncy") ? 1.3 : 1);
       player.buffer = player.coyote = 0;
       player.grounded = false;
       player.squash = -0.2;
       profile.stats.jumps++;
     }
     // letting go early gives a shorter hop
-    const g = player.vy < 0 && !keys.jump ? GRAVITY * 2.2 : GRAVITY;
+    const g = (player.vy < 0 && !keys.jump ? GRAVITY * 2.2 : GRAVITY) * (has("lowgrav") ? 0.45 : 1);
     player.vy = Math.min(player.vy + g * dt, 1100);
     // a dash flies flat: no rising or falling until it ends
     if (player.dashing > 0) { player.dashing -= dt; player.vy = 0; }
@@ -250,16 +280,19 @@
     if (trail.length > 30) trail.shift();
 
     // lasers
-    spawnIn -= dt;
-    if (spawnIn <= 0) {
+    spawnIn -= dt * laserRate;
+    if (has("nolasers")) lasers = [];
+    else if (spawnIn <= 0) {
       spawnLaser();
+      if (has("double")) spawnLaser();
+      if (has("fake")) { spawnLaser(true); spawnLaser(true); }
       // after 8 seconds, lasers sometimes come in pairs
       if (time > 8 && Math.random() < Math.min(0.5, time / 80)) spawnLaser();
       spawnIn = Math.max(0.3, 0.9 * Math.exp(-time / 40));
     }
     for (const l of lasers) {
-      l.age += dt;
-      if (l.age < l.warn) continue;
+      l.age += dt * laserRate;
+      if (l.age < l.warn || l.fake) continue;
       if (l.age - dt < l.warn) shake = 5;
       if (l.age < l.warn + STRIKE) {
         if (player.safe > 0) continue;
@@ -271,7 +304,7 @@
         if (l.closest < 14) profile.stats.close++;
       }
     }
-    lasers = lasers.filter((l) => l.age < l.warn + STRIKE + 0.15);
+    lasers = lasers.filter((l) => l.age < (l.fake ? l.warn : l.warn + STRIKE + 0.15));
   }
 
   function die() {
@@ -291,6 +324,16 @@
   async function finish() {
     const s = profile.stats;
     const before = ownedAtStart;
+    if (tainted) {
+      // admin effects were on: nothing from this run counts
+      Object.assign(s, statsAtStart);
+      persist();
+      $("finalTime").textContent = time.toFixed(2) + "s";
+      $("finalNote").textContent = "Admin effects were on, so this run doesn't count.";
+      $("unlocked").textContent = "";
+      setState("over");
+      return;
+    }
     const newBest = time > s.best;
     s.runs++;
     s.total += time;
@@ -326,6 +369,10 @@
     g.addColorStop(1, "#1d55c9");
     ctx.fillStyle = g;
     ctx.fillRect(-20, -20, W + 40, H + 40);
+    if (has("disco")) {
+      ctx.fillStyle = `hsla(${(clock * 240) % 360}, 90%, 55%, .4)`;
+      ctx.fillRect(-20, -20, W + 40, H + 40);
+    }
     ctx.strokeStyle = "rgba(150,190,255,.13)";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -402,7 +449,43 @@
     };
   }
 
+  // what viewers need to draw this moment
+  function snapshot() {
+    const inRun = state === "play" || state === "dying";
+    const round = (n) => Math.round(n * 100) / 100;
+    return {
+      in: inRun, x: round(player.x), y: round(player.y), size: SIZE, time: round(time), dead: player.dead,
+      face: faceOptions(),
+      lasers: inRun ? lasers.map((l) => ({ x: round(l.x), y: round(l.y), a: round(l.a), age: round(l.age), warn: round(l.warn) })) : [],
+    };
+  }
+
+  function drawWatched({ frame, host }) {
+    drawBackground();
+    drawPlatforms();
+    if (frame.in) {
+      frame.lasers.filter((l) => l.age < l.warn).forEach(drawLaser);
+      if (!frame.dead) {
+        drawTrail(ctx, watchedTrail, frame.size, host, clock);
+        drawAvatar(ctx, frame.x, frame.y + (frame.size / 2) * (1 - frame.face.sy), frame.size, host, frame.face);
+      }
+      frame.lasers.filter((l) => l.age >= l.warn).forEach(drawLaser);
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#fff";
+    ctx.font = "800 46px 'Segoe UI', sans-serif";
+    ctx.fillText(frame.in ? frame.time.toFixed(2) : "waiting for a run…", W / 2, 58);
+    ctx.font = "700 18px 'Segoe UI', sans-serif";
+    ctx.fillStyle = "#ff8a98";
+    ctx.fillText(`🔴 LIVE: you are watching ${host.name}`, W / 2, H - 22);
+  }
+
   function draw() {
+    if (state === "watch") {
+      canvas.style.transform = "";
+      if (watched) drawWatched(watched);
+      return;
+    }
     ctx.save();
     if (shake > 0 && state !== "pause") ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     drawBackground();
@@ -432,10 +515,20 @@
         }
       }
       lasers.filter((l) => l.age >= l.warn).forEach(drawLaser);
+      if (has("blackout")) {
+        const dark = ctx.createRadialGradient(player.x, player.y, 60, player.x, player.y, 150);
+        dark.addColorStop(0, "rgba(0,0,8,0)");
+        dark.addColorStop(1, "rgba(0,0,8,.98)");
+        ctx.fillStyle = dark;
+        ctx.fillRect(-20, -20, W + 40, H + 40);
+      }
       ctx.fillStyle = find("color", profile.color).fill.replace("rainbow", "#fff");
       for (const p of particles) ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
     }
     ctx.restore();
+    canvas.style.transform = has("upsidedown") && state === "play" ? "rotate(180deg)" : "";
+    const left = Math.ceil((effects.get("double") - performance.now()) / 1000);
+    $("eventNote").textContent = left > 0 ? `⚡ DOUBLE LASERS ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "";
   }
 
   // ---------- menu & locker previews ----------
@@ -547,7 +640,7 @@
       sizeCanvas(icon, 48, 48);
       drawAvatar(icon.getContext("2d"), 24, 31, 24, who, { t: 1 });
       const name = document.createElement("span");
-      name.textContent = who.name + (mine ? " (you)" : "");
+      name.textContent = (r.is_admin ? "👑 " : "") + who.name + (r.is_admin ? " [ADMIN]" : "") + (mine ? " (you)" : "");
       const t = document.createElement("span");
       t.className = "time";
       t.textContent = Number(r.best).toFixed(2) + "s";
@@ -616,6 +709,51 @@
 
   setState("menu");
   sync().catch(() => {});
-  Board.isAdmin(profile).then((yes) => $("adminButton").classList.toggle("hidden", !yes)).catch(() => {});
+
+  // what online.js is allowed to do with the game
+  window.Game = {
+    profile,
+    onStart: null,
+    run: () => ({ playing: state === "play", time: state === "play" ? time : 0 }),
+    newName() {
+      profile.name = randomName();
+      persist();
+      $("nameInput").value = profile.name;
+    },
+    update(r) {
+      banned = r.banned;
+      if (banned && (state === "play" || state === "pause")) setState("menu");
+      profile.stats.gifts = r.admin ? ["wings", "jester", "vip", "tiara", "galaxy", "confetti"] : r.gifts;
+      if (r.wipe > (profile.wipe || 0)) { profile.wipe = r.wipe; profile.stats.best = 0; }
+      if (r.renamed > (profile.renamed || 0)) { profile.renamed = r.renamed; profile.name = r.name; $("nameInput").value = r.name; }
+      persist();
+      effects.clear();
+      for (const e of r.effects) {
+        if (e.kind !== "endrun") effects.set(e.kind, performance.now() + e.left * 1000);
+        else if (!seenEnds.has(e.id)) {
+          seenEnds.add(e.id);
+          if (state === "play") { tainted = true; die(); }
+        }
+      }
+    },
+    record(on) { recording = on; recorded = []; },
+    takeFrames: () => recorded.splice(0),
+    // show a frame of someone else's run; null goes back to where the player was
+    watch(frame, host) {
+      if (!frame) {
+        watched = null;
+        if (state === "watch") setState(beforeWatch);
+        return;
+      }
+      if (state !== "watch") {
+        beforeWatch = state === "play" || state === "pause" ? "pause" : state === "dying" ? "menu" : state;
+        watchedTrail = [];
+        setState("watch");
+      }
+      watchedTrail.push({ x: frame.x, y: frame.y });
+      if (watchedTrail.length > 8) watchedTrail.shift();
+      watched = { frame, host };
+    },
+  };
   requestAnimationFrame(frame);
 })();

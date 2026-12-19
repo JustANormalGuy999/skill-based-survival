@@ -19,6 +19,7 @@
     item("shadow", "Shadow", ["total", 300], { fill: "#2a2f45" }),
     item("rainbow", "Rainbow", ["best", 35], { fill: "rainbow" }),
     item("gold", "Solid Gold", ["rank", 1], { fill: "#f5b921" }),
+    item("galaxy", "Galaxy", ["gift", "galaxy"], { fill: "galaxy" }),
   ];
 
   const hats = [
@@ -42,6 +43,10 @@
     item("bronze", "Bronze Crown", ["rank", 3]),
     item("silver", "Silver Crown", ["rank", 2]),
     item("crown", "Champion Crown", ["rank", 1]),
+    item("wings", "Golden Wings", ["gift", "wings"]),
+    item("jester", "Jester Hat", ["gift", "jester"]),
+    item("vip", "VIP Shades", ["gift", "vip"]),
+    item("tiara", "Diamond Tiara", ["gift", "tiara"]),
   ];
 
   const trails = [
@@ -57,6 +62,7 @@
     item("lightning", "Lightning", ["best", 45]),
     item("stars", "Stardust", ["rank", 20]),
     item("royal", "Royal Gold", ["rank", 1]),
+    item("confetti", "Confetti", ["gift", "confetti"]),
   ];
 
   const sets = { color: colors, hat: hats, trail: trails };
@@ -66,6 +72,7 @@
     if (!unlock) return "Free";
     const [stat, n] = unlock;
     switch (stat) {
+      case "gift": return "Admin gift only";
       case "runs": return n === 1 ? "Play your first run" : `Play ${n} runs`;
       case "best": return `Survive ${n} seconds`;
       case "jumps": return `Jump ${n} times`;
@@ -78,6 +85,7 @@
   function isUnlocked(it, stats) {
     if (!it.unlock) return true;
     const [stat, n] = it.unlock;
+    if (stat === "gift") return Boolean(stats.gifts?.includes(n));
     if (stat === "rank") return stats.bestRank != null && stats.bestRank <= n;
     return stats[stat] >= n;
   }
@@ -208,6 +216,28 @@
       circle(c, 0, y, .24, "rgba(255,216,61,.2)");
       star(c, 0, y, .22, "#ffd83d");
     },
+    wings(c, t) {
+      const flap = Math.sin(t * 6) * .08;
+      for (const s of [-1, 1]) {
+        shape(c, "#ffd43b", [[s * .48, -.1], [s * .98, -.5 - flap], [s * .86, -.16], [s, -.1 - flap], [s * .78, .06], [s * .86, .2], [s * .48, .16]], "#c78a05");
+      }
+    },
+    jester(c) {
+      shape(c, "#9a5cff", [[-.42, -.48], [-.74, -.86], [-.14, -.74], [0, -.48]]);
+      shape(c, "#46d96b", [[0, -.48], [.14, -.74], [.74, -.86], [.42, -.48]]);
+      shape(c, "#ff4459", [[-.2, -.48], [0, -1.04], [.2, -.48]]);
+      [[-.74, -.86], [0, -1.04], [.74, -.86]].forEach(([x, y]) => circle(c, x, y, .08, "#ffd83d"));
+      box(c, -.46, -.55, .92, .1, .04, "#ffd83d");
+    },
+    vip(c) {
+      box(c, -.44, -.23, .88, .08, .03, "#ffd43b");
+      [-.21, .21].forEach((x) => { box(c, x - .17, -.23, .34, .27, .1, "#14151f"); box(c, x - .1, -.18, .1, .05, .02, "#fff"); });
+    },
+    tiara(c, t) {
+      arc(c, 0, -.34, .4, .22, Math.PI * 1.1, Math.PI * 1.9, "#e4efff", .07);
+      [[-.24, -.6, .07], [0, -.68, .11], [.24, -.6, .07]].forEach(([x, y, r]) => shape(c, "#7fe3ff", [[x, y - r], [x + r, y], [x, y + r], [x - r, y]], "#fff"));
+      star(c, .12, -.8, .05 + Math.abs(Math.sin(t * 4)) * .04, "#fff");
+    },
     bronze(c) { crown(c, "#d08447", "#8f5126", "#7fe3ff"); },
     silver(c) { crown(c, "#dbe4f4", "#8c99b5", "#4d8dff"); },
     crown(c) { crown(c, "#ffd43b", "#c78a05", "#ff3355"); },
@@ -215,6 +245,7 @@
 
   function fillFor(id, t) {
     const f = find("color", id).fill;
+    if (f === "galaxy") return `hsl(${255 + Math.sin(t * 1.7) * 45} 80% 48%)`;
     return f === "rainbow" ? `hsl(${(t * 80) % 360} 90% 60%)` : f;
   }
 
@@ -303,6 +334,8 @@
           ctx.bezierCurveTo(hx - s * 1.8, hy - s * .2, hx - s * .6, hy - s * 1.4, hx, hy - s * .4);
           ctx.bezierCurveTo(hx + s * .6, hy - s * 1.4, hx + s * 1.8, hy - s * .2, hx, hy + s);
           ctx.fill();
+        } else if (id === "confetti") {
+          box(ctx, p.x + wob, p.y - wob * .7, 3 + k * 4, 2 + k * 2, 1, `hsl(${(i * 67) % 360} 95% 62%)`);
         } else if (id === "stars") {
           star(ctx, p.x + wob, p.y - wob * .5, 3 + k * 6, i % 4 ? "#fff" : "#ffd83d");
         }

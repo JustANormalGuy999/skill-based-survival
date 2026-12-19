@@ -25,6 +25,7 @@
       <div class="row">
         <button data-action="locker">Locker Room</button>
         <button data-action="board">Leaderboard</button>
+        <button id="chatButton" class="hidden" type="button">Chat</button>
       </div>
       <button id="adminButton" class="hidden" data-action="admin">Admin Panel</button>
       <p class="keys">Move: A / D or ← / → &nbsp;•&nbsp; Jump: W, ↑ or Space &nbsp;•&nbsp; Dash: Shift or left click &nbsp;•&nbsp; Pause: Esc</p>
@@ -76,8 +77,36 @@
 
     <section id="admin" class="screen panel hidden">
       <header><h2>ADMIN PANEL</h2><button data-action="back">Back</button></header>
-      <p class="sub">Nothing here yet.</p>
+      <div class="adminBar">
+        <nav id="adminTabs">
+          <button data-admin="troll">Trolling</button>
+          <button data-admin="players">Players</button>
+          <button data-admin="gifts">Gifts</button>
+          <button data-admin="chat">Chat &amp; Messages</button>
+        </nav>
+        <label>Target <select id="adminTarget"></select></label>
+      </div>
+      <p id="adminNote" class="sub"></p>
+      <div id="adminTools"></div>
+      <div id="adminList"></div>
     </section>
+
+    <aside id="chat" class="hidden">
+      <header><b>CHAT</b><button id="chatClose" type="button">✕</button></header>
+      <div id="chatList"></div>
+      <p id="chatNote"></p>
+      <form id="chatForm">
+        <input id="chatInput" maxlength="120" autocomplete="off" placeholder="Say something">
+        <button>Send</button>
+        <label><input type="checkbox" id="chatPrivate"> Only the admin can see this</label>
+      </form>
+    </aside>
+
+    <div id="eventNote"></div>
+    <div id="banner" class="hidden"></div>
+    <div id="toasts"></div>
+    <button id="stopSharing" class="hidden" type="button">🔴 Everyone is watching — STOP</button>
+    <section id="banned" class="screen panel hidden"><h2 class="danger">BANNED</h2><p>An admin has banned you.</p></section>
 
     <div id="touch" class="hidden">
       <button data-key="left">◀</button>
@@ -91,5 +120,6 @@
   <script src="cosmetics.js"></script>
   <script src="leaderboard.js"></script>
   <script src="game.js"></script>
+  <script src="online.js"></script>
 </body>
 </html>

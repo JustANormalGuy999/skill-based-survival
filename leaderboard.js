@@ -19,7 +19,7 @@
       const info = await res.json().catch(() => ({}));
       throw new Error(info.message || `Leaderboard error ${res.status}`);
     }
-    return res.json();
+    return res.status === 204 ? null : res.json();
   }
 
   const readLocal = () => {
@@ -30,12 +30,12 @@
   // claim: also save with no time yet, to reserve the name.
   // Throws "name taken" if another player has the name.
   async function save(player, claim = false) {
-    const { id, secret, name, color, hat, trail, best } = player;
+    const { id, secret, name, color, hat, trail, best, wipe = 0 } = player;
     if (!(best > 0) && !(claim && online)) return null;
     if (online) {
       return rpc("save_player", {
         p_id: id, p_secret: secret, p_name: name,
-        p_color: color, p_hat: hat, p_trail: trail, p_best: best,
+        p_color: color, p_hat: hat, p_trail: trail, p_best: best, p_wipe: wipe,
       });
     }
     const rows = readLocal().filter((r) => r.id !== id);
@@ -49,9 +49,5 @@
     return online ? rpc("top_players") : readLocal();
   }
 
-  async function isAdmin({ id, secret }) {
-    return online && (await rpc("is_admin", { p_id: id, p_secret: secret })) === true;
-  }
-
-  window.Leaderboard = { online, save, top, isAdmin };
+  window.Leaderboard = { online, save, top, rpc };
 })();

@@ -63,3 +63,30 @@ button:hover { background: #182a63; border-color: #4d8dff; }
 #touch { position: absolute; inset: auto 0 10px 0; display: flex; gap: 14px; padding: 0 18px; }
 #touch button { width: 96px; height: 76px; font-size: 28px; opacity: .6; touch-action: none; }
 #touch [data-key="dash"] { margin-left: auto; }
+
+select, #adminTools input, #chatInput { font: inherit; color: #fff; background: #0a1230; border: 1px solid #2b458f; border-radius: 8px; padding: 7px 10px; }
+.adminBar { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+#adminTabs { display: flex; gap: 6px; }
+#adminTabs button.on { background: #1f55d6; border-color: #6da0ff; }
+#adminTools { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+#adminTools input { flex: 1; }
+#adminList { width: 100%; flex: 1; overflow-y: auto; touch-action: pan-y; }
+.stop { border-color: #ff4459; }
+.small { padding: 2px 8px; font-size: 12px; margin-right: 4px; }
+.line { font-size: 13px; padding: 3px 0; overflow-wrap: anywhere; user-select: text; }
+.line.private { color: #ffd45e; }
+#chat { position: absolute; right: 10px; top: 10px; bottom: 10px; width: 270px; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: #081236f2; border: 1px solid #2b458f; border-radius: 12px; z-index: 3; }
+#chat header { display: flex; justify-content: space-between; align-items: center; }
+#chat header button { padding: 2px 10px; }
+#chatList { flex: 1; overflow-y: auto; touch-action: pan-y; }
+#chatNote { font-size: 12px; color: #ff8a98; }
+#chatForm { display: flex; flex-wrap: wrap; gap: 6px; }
+#chatInput { flex: 1; min-width: 0; user-select: text; }
+#chatForm label { width: 100%; font-size: 12px; color: #9db4ee; }
+#eventNote { position: absolute; top: 12px; left: 14px; font-weight: 800; color: #ffd45e; pointer-events: none; z-index: 4; }
+#banner { position: absolute; top: 90px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 820px; padding: 12px 28px; font-size: 24px; font-weight: 800; text-align: center; background: #1f55d6ee; border: 2px solid #9fc0ff; border-radius: 14px; z-index: 5; pointer-events: none; }
+#banner.shoutout { background: #c98a00ee; border-color: #ffe27a; }
+#toasts { position: absolute; left: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; z-index: 2; }
+.toast { max-width: 340px; font-size: 13px; padding: 4px 10px; background: #081236cc; border-radius: 8px; overflow-wrap: anywhere; }
+#stopSharing { position: absolute; top: 10px; right: 10px; background: #b3122f; border-color: #ff8a98; z-index: 5; }
+#banned { z-index: 6; justify-content: center; }
