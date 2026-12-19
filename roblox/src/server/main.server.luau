@@ -9,6 +9,7 @@ local TextChatService = game:GetService("TextChatService")
 local HttpService = game:GetService("HttpService")
 
 local Cosmetics = require(ReplicatedStorage.Shared.Cosmetics)
+local Challenges = require(ReplicatedStorage.Shared.Challenges)
 
 Players.CharacterAutoLoads = false -- the game is drawn on screen
 
@@ -124,6 +125,14 @@ end
 local function view(player)
 	local profile = getProfile(player)
 	local copy = table.clone(profile)
+	local saved = Challenges.progress(profile)
+	local today = { secondsLeft = Challenges.secondsLeft(), list = {} }
+	for i, challenge in Challenges.forDay(saved.day) do
+		today.list[i] = {
+			tier = Challenges.tiers[i], text = challenge.text, target = challenge.target, progress = saved.progress[i],
+		}
+	end
+	copy.today = today
 	copy.admin = isAdmin(player)
 	if copy.admin then
 		copy.gifts = Cosmetics.gifts
@@ -417,7 +426,7 @@ local function whole(n, limit)
 	return math.clamp(math.floor(n), 0, math.floor(limit))
 end
 
-endRemote.OnServerInvoke = function(player, seconds, jumps, close)
+endRemote.OnServerInvoke = function(player, seconds, jumps, close, moves)
 	local id = player.UserId
 	local profile = getProfile(player)
 	local run = runs[id]
@@ -434,6 +443,18 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close)
 	stats.total += seconds
 	stats.jumps += whole(jumps, seconds * 4 + 5)
 	stats.close += whole(close, seconds * 6 + 5)
+
+	moves = type(moves) == "table" and moves or {}
+	local dashes = whole(moves.dashes, seconds * 8 + 5)
+	local slams = whole(moves.slams, seconds * 3 + 5)
+	local finished = Challenges.add(profile, {
+		seconds = seconds, runs = 1,
+		jumps = whole(jumps, seconds * 4 + 5), close = whole(close, seconds * 6 + 5),
+		dashes = dashes, slams = slams, perfects = whole(moves.perfects, dashes),
+		nodash = dashes == 0 and seconds or 0,
+		noslam = slams == 0 and seconds or 0,
+		nojump = whole(jumps, seconds * 4 + 5) == 0 and seconds or 0,
+	})
 	if newBest then
 		stats.best = math.floor(seconds * 100) / 100
 		pcall(function()
@@ -463,7 +484,7 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close)
 		stats.bestRank = rank
 	end
 	task.spawn(save, id)
-	return view(player), rank
+	return view(player), rank, finished
 end
 
 boardRemote.OnServerInvoke = function(player, kind)

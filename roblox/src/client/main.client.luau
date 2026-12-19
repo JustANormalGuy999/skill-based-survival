@@ -15,6 +15,7 @@ local Loading = require(script.Parent.Loading)
 local Sounds = require(script.Parent.Sounds)
 local Scenery = require(script.Parent.Scenery)
 local Tutorial = require(script.Parent.Tutorial)
+local Daily = require(script.Parent.Daily)
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 
 local player = Players.LocalPlayer
@@ -426,6 +427,7 @@ startRun = function()
 	body = {
 		x = W / 2, y = GROUND.y - HALF, vx = 0, vy = 0, grounded = true, coyote = 0, buffer = 0, squash = 0,
 		dead = false, facing = 1, dashing = 0, safe = 0, cooldown = 0, slam = false, flash = 0, slamCooldown = 0, bars = {},
+		moves = { dashes = 0, slams = 0, perfects = 0 }, -- counted for the daily challenges
 	}
 	for code, k in { [Enum.KeyCode.A] = "left", [Enum.KeyCode.D] = "right", [Enum.KeyCode.Left] = "left", [Enum.KeyCode.Right] = "right" } do
 		if UserInputService:IsKeyDown(code) then
@@ -634,6 +636,7 @@ local function update(dt)
 					body.chainAt = time_
 					popup.Text = body.chain > 1 and `PERFECT x{body.chain}` or "PERFECT!"
 					popupLeft = 0.8
+					body.moves.perfects += 1
 					Sounds.play("perfect", 1 + math.min(body.chain - 1, 6) * 0.12)
 					Tutorial.event("perfect")
 				end
@@ -926,6 +929,20 @@ openBoard = function()
 	showBoard()
 end
 
+-- daily challenges
+do
+	local showDaily = Daily.build(screen("daily", 0.03), function()
+		setState("menu")
+	end)
+	local open = button(menu, "Daily Challenges", 790, 112, 150, 38, function()
+		setState("daily")
+		showDaily(profile.today, profile.stats.challenges)
+		profile = remotes.GetProfile:InvokeServer() -- in case a new day started
+		showDaily(profile.today, profile.stats.challenges)
+	end, 14)
+	open.BackgroundColor3 = rgb(150, 100, 0)
+end
+
 -- admin
 local function setSharing(on)
 	sharing = on
@@ -971,8 +988,8 @@ finish = function()
 		Sounds.fanfare()
 	end
 
-	local ok, updated, rank = pcall(function()
-		return remotes.EndRun:InvokeServer(seconds, jumps, close)
+	local ok, updated, rank, completed = pcall(function()
+		return remotes.EndRun:InvokeServer(seconds, jumps, close, body.moves)
 	end)
 	if not ok then
 		finalNote.Text ..= "  •  Could not reach the leaderboard"
@@ -990,7 +1007,15 @@ finish = function()
 			end
 		end
 	end
-	unlockNote.Text = #fresh > 0 and "Unlocked: " .. table.concat(fresh, ", ") or ""
+	local news = {}
+	if completed and #completed > 0 then
+		table.insert(news, #completed == 1 and "Challenge done: " .. completed[1] or `{#completed} daily challenges done!`)
+		Sounds.fanfare()
+	end
+	if #fresh > 0 then
+		table.insert(news, "Unlocked: " .. table.concat(fresh, ", "))
+	end
+	unlockNote.Text = table.concat(news, "\n")
 end
 
 ---------- announcements ----------
@@ -1263,6 +1288,7 @@ local function dash()
 	body.dashing, body.safe, body.cooldown, body.squash = DASH_TIME, DASH_SAFE, DASH_COOLDOWN, 0.25
 	body.slam = false
 	addBar("dash")
+	body.moves.dashes += 1
 	Sounds.play("dash", rand(0.95, 1.05))
 	Tutorial.event("dash")
 end
@@ -1280,6 +1306,7 @@ local function press(k)
 		if body.slam then
 			body.slamCooldown = SLAM_COOLDOWN
 			addBar("slam")
+			body.moves.slams += 1
 			Sounds.play("slam")
 			Tutorial.event("slam")
 		end

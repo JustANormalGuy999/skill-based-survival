@@ -24,6 +24,11 @@ Cosmetics.sets = {
 		item("rainbow", "Rainbow", "best", 35), -- cycles
 		item("gold", "Solid Gold", "rank", 1, rgb(245, 185, 33)),
 		item("galaxy", "Galaxy", "gift", "galaxy"), -- cycles
+		item("mint", "Mint", "challenges", 1, rgb(150, 255, 205)),
+		item("peach", "Peach", "challenges", 10, rgb(255, 184, 150)),
+		item("crimson", "Crimson", "challenges", 25, rgb(170, 20, 60)),
+		item("navy", "Deep Sea", "challenges", 50, rgb(16, 110, 130)),
+		item("magenta", "Magenta", "challenges", 100, rgb(235, 40, 210)),
 	},
 	hat = {
 		item("none", "No Hat"),
@@ -88,7 +93,7 @@ function Cosmetics.isUnlocked(it, stats, gifts)
 	if it.stat == "rank" then
 		return stats.bestRank > 0 and stats.bestRank <= it.target
 	end
-	return stats[it.stat] >= it.target
+	return (stats[it.stat] or 0) >= it.target
 end
 
 function Cosmetics.describe(it)
@@ -97,6 +102,8 @@ function Cosmetics.describe(it)
 		return "Free"
 	elseif it.stat == "gift" then
 		return "Admin gift only"
+	elseif it.stat == "challenges" then
+		return n == 1 and "Finish a daily challenge" or `Finish {n} daily challenges`
 	elseif it.stat == "runs" then
 		return n == 1 and "Play your first run" or `Play {n} runs`
 	elseif it.stat == "best" then
