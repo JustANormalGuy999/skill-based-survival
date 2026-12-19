@@ -1,0 +1,530 @@
+-- Saves progress, keeps the global top 20 and runs the admin tools.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
+local MessagingService = game:GetService("MessagingService")
+local TextService = game:GetService("TextService")
+local TextChatService = game:GetService("TextChatService")
+local HttpService = game:GetService("HttpService")
+
+local Cosmetics = require(ReplicatedStorage.Shared.Cosmetics)
+
+Players.CharacterAutoLoads = false -- the game is drawn on screen
+
+-- the only admin: one Roblox account, matched by its user ID (which never changes, unlike a username)
+local ADMIN_ID = 7561074128
+local function isAdminId(userId)
+	return userId == ADMIN_ID
+end
+local function isAdmin(player)
+	return isAdminId(player.UserId)
+end
+
+local profileStore, bestStore, globalStore
+local storesOk, storesError = pcall(function()
+	profileStore = DataStoreService:GetDataStore("profiles_v1")
+	bestStore = DataStoreService:GetOrderedDataStore("best_v1")
+	globalStore = DataStoreService:GetDataStore("global_v1")
+end)
+if not storesOk then
+	warn("Saving is off until the game is published with API access on: " .. tostring(storesError))
+end
+
+local world = { epoch = 0, doubleUntil = 0 } -- shared by every server
+pcall(function()
+	local saved = globalStore:GetAsync("world")
+	if saved then
+		world = saved
+	end
+end)
+local function saveWorld()
+	pcall(function()
+		globalStore:SetAsync("world", world)
+	end)
+end
+
+---------- remotes ----------
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+local function remote(class, name)
+	local r = Instance.new(class)
+	r.Name = name
+	r.Parent = remotes
+	return r
+end
+local getRemote = remote("RemoteFunction", "GetProfile")
+local equipRemote = remote("RemoteFunction", "Equip")
+local startRemote = remote("RemoteEvent", "StartRun")
+local endRemote = remote("RemoteFunction", "EndRun")
+local boardRemote = remote("RemoteFunction", "GetBoard")
+local adminRemote = remote("RemoteFunction", "Admin")
+local playersRemote = remote("RemoteFunction", "AdminPlayers")
+local effectsRemote = remote("RemoteEvent", "Effects")
+local announceRemote = remote("RemoteEvent", "Announce")
+local changedRemote = remote("RemoteEvent", "ProfileChanged")
+local framesRemote = remote("RemoteEvent", "Frames")
+local tellRemote = remote("RemoteEvent", "Tell")
+remotes.Parent = ReplicatedStorage
+
+---------- profiles ----------
+local profiles, loaded, runs, names = {}, {}, {}, {}
+
+local function defaults()
+	return {
+		color = "blue", hat = "none", trail = "none", gifts = {}, banned = false, muted = false, epoch = world.epoch,
+		stats = { runs = 0, best = 0, total = 0, jumps = 0, close = 0, bestRank = 0 },
+	}
+end
+
+local function fillIn(profile)
+	for key, value in defaults() do
+		if profile[key] == nil then
+			profile[key] = value
+		end
+	end
+	if profile.epoch < world.epoch then -- the leaderboard was reset since they last played
+		profile.stats.best = 0
+		profile.epoch = world.epoch
+	end
+	return profile
+end
+
+local function getProfile(player)
+	local id = player.UserId
+	while loaded[id] == "loading" do
+		task.wait()
+	end
+	if profiles[id] then
+		return profiles[id]
+	end
+	loaded[id] = "loading"
+	local profile = defaults()
+	local ok, saved = pcall(function()
+		return profileStore:GetAsync(tostring(id))
+	end)
+	if ok and saved then
+		profile = fillIn(saved)
+	end
+	profiles[id] = profile
+	loaded[id] = ok -- never save over data we failed to read
+	return profile
+end
+
+local function save(userId)
+	if loaded[userId] == true and profiles[userId] then
+		pcall(function()
+			profileStore:SetAsync(tostring(userId), profiles[userId])
+		end)
+	end
+end
+
+-- what a player's own screen needs
+local function view(player)
+	local profile = getProfile(player)
+	local copy = table.clone(profile)
+	copy.admin = isAdmin(player)
+	if copy.admin then
+		copy.gifts = Cosmetics.gifts
+	end
+	return copy
+end
+
+local function refresh(player)
+	changedRemote:FireClient(player, view(player))
+end
+
+---------- leaderboard ----------
+local boardCache, boardTime = {}, -100
+
+local function topRows(force)
+	if not force and os.clock() - boardTime < 30 then
+		return boardCache
+	end
+	local ok, rows = pcall(function()
+		local list = {}
+		for _, entry in bestStore:GetSortedAsync(false, 20):GetCurrentPage() do
+			local userId = tonumber(entry.key)
+			if not names[userId] then
+				local found, name = pcall(Players.GetNameFromUserIdAsync, Players, userId)
+				names[userId] = found and name or "Player"
+			end
+			local profile = profiles[userId]
+			if not profile then
+				local found, saved = pcall(function()
+					return profileStore:GetAsync(tostring(userId))
+				end)
+				profile = found and saved or defaults()
+			end
+			table.insert(list, {
+				userId = userId, name = names[userId], best = entry.value / 100,
+				color = profile.color, hat = profile.hat, admin = isAdminId(userId),
+			})
+		end
+		return list
+	end)
+	if ok then
+		boardCache, boardTime = rows, os.clock()
+	end
+	return boardCache
+end
+
+---------- admin effects ----------
+local effects = {} -- { id, kind, target (userId or nil), ends }
+
+local function effectsFor(player)
+	local list = {}
+	for _, e in effects do
+		local forMe = e.target == nil or e.target == player.UserId
+		if forMe and e.ends > os.time() then
+			table.insert(list, { id = e.id, kind = e.kind, left = e.ends - os.time() })
+		end
+	end
+	if world.doubleUntil > os.time() then
+		table.insert(list, { id = "double", kind = "double", left = world.doubleUntil - os.time() })
+	end
+	return list
+end
+
+local function pushEffects()
+	for _, player in Players:GetPlayers() do
+		local list = effectsFor(player)
+		if #list > 0 and runs[player.UserId] then
+			runs[player.UserId].tainted = true
+		end
+		effectsRemote:FireClient(player, list)
+	end
+end
+
+local function setMuted(player, muted)
+	local channels = TextChatService:FindFirstChild("TextChannels")
+	for _, channel in channels and channels:GetChildren() or {} do
+		local source = channel:FindFirstChild(player.Name)
+		if source and source:IsA("TextSource") then
+			source.CanSend = not muted
+		end
+	end
+end
+
+-- Runs in every server. Messages come from admins in any server.
+local function apply(message)
+	if message.type == "effect" then
+		table.insert(effects, { id = message.id, kind = message.kind, target = message.target, ends = message.ends })
+		pushEffects()
+	elseif message.type == "clear" then
+		table.clear(effects)
+		world.doubleUntil = 0
+		pushEffects()
+	elseif message.type == "double" then
+		world.doubleUntil = message.ends
+		pushEffects()
+	elseif message.type == "announce" then
+		announceRemote:FireAllClients(message.data)
+	elseif message.type == "tell" then
+		for _, player in Players:GetPlayers() do
+			if isAdmin(player) then
+				announceRemote:FireClient(player, message.data)
+			end
+		end
+	elseif message.type == "reset" then
+		world.epoch = message.epoch
+		boardTime = -100
+		for _, player in Players:GetPlayers() do
+			local profile = getProfile(player)
+			profile.stats.best, profile.epoch = 0, world.epoch
+			refresh(player)
+		end
+	end
+end
+
+local SERVER_ID = HttpService:GenerateGUID(false)
+
+local function broadcast(message)
+	apply(message) -- this server, right away
+	message.origin = SERVER_ID
+	task.spawn(pcall, function() -- every other server (fails until the game is published)
+		MessagingService:PublishAsync("admin", message)
+	end)
+end
+
+task.spawn(function()
+	pcall(function()
+		MessagingService:SubscribeAsync("admin", function(received)
+			if received.Data.origin ~= SERVER_ID then
+				apply(received.Data)
+			end
+		end)
+	end)
+end)
+
+-- Roblox requires all player-written text to be filtered before others see it
+local function filtered(text, fromId, toId)
+	local ok, result = pcall(function()
+		local object = TextService:FilterStringAsync(text, fromId)
+		if toId then
+			return object:GetNonChatStringForUserAsync(toId)
+		end
+		return object:GetNonChatStringForBroadcastAsync()
+	end)
+	return ok and result or nil
+end
+
+---------- player requests ----------
+getRemote.OnServerInvoke = view
+
+equipRemote.OnServerInvoke = function(player, kind, itemId)
+	local profile = getProfile(player)
+	if type(kind) == "string" and Cosmetics.sets[kind] then
+		local it = Cosmetics.find(kind, itemId)
+		if it.id == itemId and Cosmetics.isUnlocked(it, profile.stats, view(player).gifts) then
+			profile[kind] = itemId
+			boardTime = -100
+		end
+	end
+	return view(player)
+end
+
+startRemote.OnServerEvent:Connect(function(player)
+	runs[player.UserId] = { started = os.clock(), tainted = #effectsFor(player) > 0 }
+end)
+
+local function whole(n, limit)
+	if type(n) ~= "number" or n ~= n then
+		return 0
+	end
+	return math.clamp(math.floor(n), 0, math.floor(limit))
+end
+
+endRemote.OnServerInvoke = function(player, seconds, jumps, close)
+	local id = player.UserId
+	local profile = getProfile(player)
+	local run = runs[id]
+	runs[id] = nil
+	-- a run can't be longer than the time since the server saw it start, and trolled runs don't count
+	if not run or run.tainted or type(seconds) ~= "number" or seconds ~= seconds or seconds < 0
+		or seconds > os.clock() - run.started + 2 then
+		return view(player), 0
+	end
+
+	local stats = profile.stats
+	local newBest = seconds > stats.best
+	stats.runs += 1
+	stats.total += seconds
+	stats.jumps += whole(jumps, seconds * 4 + 5)
+	stats.close += whole(close, seconds * 6 + 5)
+	if newBest then
+		stats.best = math.floor(seconds * 100) / 100
+		pcall(function()
+			bestStore:SetAsync(tostring(id), math.floor(seconds * 100))
+		end)
+	end
+
+	local rank = 0
+	for place, row in topRows(newBest) do
+		if row.userId == id then
+			rank = place
+		end
+	end
+	if rank > 0 and (stats.bestRank == 0 or rank < stats.bestRank) then
+		stats.bestRank = rank
+	end
+	task.spawn(save, id)
+	return view(player), rank
+end
+
+boardRemote.OnServerInvoke = function()
+	return topRows(false)
+end
+
+local lastTell = {}
+tellRemote.OnServerEvent:Connect(function(player, text)
+	local id = player.UserId
+	if type(text) ~= "string" or #text == 0 or #text > 120 or getProfile(player).muted
+		or os.clock() - (lastTell[id] or 0) < 3 then
+		return
+	end
+	lastTell[id] = os.clock()
+	local clean = filtered(text, id, ADMIN_ID)
+	if clean then
+		broadcast({ type = "tell", data = { kind = "private", from = player.Name, text = clean } })
+	end
+end)
+
+-- the admin's run, shown to everyone else in this server
+framesRemote.OnServerEvent:Connect(function(player, frame)
+	if not isAdmin(player) then
+		return
+	end
+	local profile = getProfile(player)
+	local host = { name = player.DisplayName, color = profile.color, hat = profile.hat, trail = profile.trail }
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			framesRemote:FireClient(other, frame, host)
+		end
+	end
+end)
+
+---------- admin requests ----------
+playersRemote.OnServerInvoke = function(admin)
+	if not isAdmin(admin) then
+		return {}
+	end
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		local profile = getProfile(player)
+		table.insert(list, {
+			userId = player.UserId, name = player.Name, best = profile.stats.best,
+			muted = profile.muted, playing = runs[player.UserId] ~= nil,
+		})
+	end
+	return list
+end
+
+local function change(userId, edit)
+	local player = Players:GetPlayerByUserId(userId)
+	if player then
+		edit(getProfile(player))
+		save(userId)
+		refresh(player)
+	else
+		pcall(function()
+			profileStore:UpdateAsync(tostring(userId), function(saved)
+				if saved then
+					edit(fillIn(saved))
+				end
+				return saved
+			end)
+		end)
+	end
+end
+
+local function removeTime(userId)
+	pcall(function()
+		bestStore:RemoveAsync(tostring(userId))
+	end)
+	change(userId, function(profile)
+		profile.stats.best = 0
+	end)
+	boardTime = -100
+end
+
+adminRemote.OnServerInvoke = function(admin, action, target, value)
+	if not isAdmin(admin) then
+		return "Not allowed."
+	end
+	local targetId = type(target) == "number" and target or nil
+	local targetPlayer = targetId and Players:GetPlayerByUserId(targetId)
+	local mine = getProfile(admin)
+
+	if action == "effect" and type(value) == "table" then
+		broadcast({
+			type = "effect", id = HttpService:GenerateGUID(false), kind = tostring(value.kind), target = targetId,
+			ends = os.time() + math.clamp(tonumber(value.seconds) or 30, 1, 3600),
+		})
+	elseif action == "double" then
+		world.doubleUntil = os.time() + 3600
+		saveWorld()
+		broadcast({ type = "double", ends = world.doubleUntil })
+	elseif action == "clear" then
+		world.doubleUntil = 0
+		saveWorld()
+		broadcast({ type = "clear" })
+	elseif action == "broadcast" and type(value) == "string" then
+		local clean = filtered(string.sub(value, 1, 120), admin.UserId)
+		if not clean then
+			return "The message could not be filtered, so it was not sent."
+		end
+		broadcast({ type = "announce", data = {
+			kind = "broadcast", from = admin.DisplayName, text = clean, color = mine.color, hat = mine.hat,
+		} })
+	elseif action == "shoutout" and targetPlayer then
+		broadcast({ type = "announce", data = { kind = "shoutout", from = admin.DisplayName, text = targetPlayer.DisplayName } })
+	elseif action == "delete_time" and targetId then
+		removeTime(targetId)
+	elseif action == "reset_board" then
+		world.epoch += 1
+		saveWorld()
+		pcall(function()
+			for _ = 1, 10 do
+				local page = bestStore:GetSortedAsync(false, 100):GetCurrentPage()
+				if #page == 0 then
+					break
+				end
+				for _, entry in page do
+					bestStore:RemoveAsync(entry.key)
+				end
+			end
+		end)
+		boardCache = {}
+		broadcast({ type = "reset", epoch = world.epoch })
+	elseif (action == "mute" or action == "unmute") and targetPlayer and not isAdminId(targetId) then
+		change(targetId, function(profile)
+			profile.muted = action == "mute"
+		end)
+		setMuted(targetPlayer, action == "mute")
+	elseif action == "ban" and targetPlayer and targetPlayer ~= admin and not isAdminId(targetId) then
+		change(targetId, function(profile)
+			profile.banned = true
+		end)
+		removeTime(targetId)
+		targetPlayer:Kick("You have been banned from this game.")
+	elseif action == "unban" and type(value) == "string" then
+		local ok, userId = pcall(Players.GetUserIdFromNameAsync, Players, value)
+		if not ok then
+			return "No Roblox user has that name."
+		end
+		change(userId, function(profile)
+			profile.banned = false
+		end)
+	elseif (action == "gift" or action == "ungift") and targetId and table.find(Cosmetics.gifts, value) then
+		change(targetId, function(profile)
+			local index = table.find(profile.gifts, value)
+			if index then
+				table.remove(profile.gifts, index)
+			end
+			if action == "gift" then
+				table.insert(profile.gifts, value)
+			else -- take it off if they are wearing it
+				for _, kind in { "color", "hat", "trail" } do
+					if profile[kind] == value then
+						profile[kind] = kind == "color" and "blue" or "none"
+					end
+				end
+			end
+		end)
+	else
+		return "Pick a player first."
+	end
+	return "Done."
+end
+
+---------- joining and leaving ----------
+local function joined(player)
+	local profile = getProfile(player)
+	if profile.banned then
+		player:Kick("You have been banned from this game.")
+		return
+	end
+	task.wait(1)
+	if player.Parent then
+		if profile.muted then
+			setMuted(player, true)
+		end
+		effectsRemote:FireClient(player, effectsFor(player))
+	end
+end
+Players.PlayerAdded:Connect(joined)
+for _, player in Players:GetPlayers() do
+	task.spawn(joined, player)
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	local id = player.UserId
+	save(id)
+	profiles[id], loaded[id], runs[id] = nil, nil, nil
+end)
+
+game:BindToClose(function()
+	for userId in profiles do
+		save(userId)
+	end
+end)
