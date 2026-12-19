@@ -109,7 +109,7 @@
     if (e.code === "Escape") {
       if (state === "play") setState("pause");
       else if (state === "pause") setState("play");
-      else if (state === "locker" || state === "board") setState(returnTo);
+      else if (state === "locker" || state === "board" || state === "admin") setState(returnTo);
       return;
     }
     if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat) dash();
@@ -144,7 +144,7 @@
   }
   resetPlayer();
 
-  const screens = ["menu", "over", "pause", "locker", "board"];
+  const screens = ["menu", "over", "pause", "locker", "board", "admin"];
   function setState(next) {
     state = next;
     for (const s of screens) $(s).classList.toggle("hidden", s !== next);
@@ -566,11 +566,11 @@
     else if (action === "resume") setState("play");
     else if (action === "menu") setState("menu");
     else if (action === "back") setState(returnTo);
-    else if (action === "locker" || action === "board") {
+    else if (action === "locker" || action === "board" || action === "admin") {
       returnTo = state;
       setState(action);
       if (action === "locker") renderLocker();
-      else renderBoard();
+      else if (action === "board") renderBoard();
     }
   });
 
@@ -614,5 +614,6 @@
 
   setState("menu");
   sync().catch(() => {});
+  Board.isAdmin(profile).then((yes) => $("adminButton").classList.toggle("hidden", !yes)).catch(() => {});
   requestAnimationFrame(frame);
 })();

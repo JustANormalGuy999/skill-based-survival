@@ -30,6 +30,9 @@ where d.id = p.id and d.n > 1;
 
 create unique index if not exists players_name_key on public.players (lower(name));
 
+-- Admins are marked by hand in the dashboard. The game cannot set this.
+alter table public.players add column if not exists is_admin boolean not null default false;
+
 -- No direct table access: the game only goes through the two functions below.
 alter table public.players enable row level security;
 revoke all on public.players from anon, authenticated;
@@ -82,3 +85,14 @@ $$;
 
 grant execute on function public.save_player(uuid, uuid, text, text, text, text, numeric) to anon;
 grant execute on function public.top_players() to anon;
+
+-- True only for an admin's own id and secret. Every future admin action must
+-- make this same check inside the database, not just in the game.
+create or replace function public.is_admin(p_id uuid, p_secret uuid)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select exists (select 1 from players where id = p_id and secret = p_secret and is_admin);
+$$;
+
+grant execute on function public.is_admin(uuid, uuid) to anon;

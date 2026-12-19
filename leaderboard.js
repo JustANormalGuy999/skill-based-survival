@@ -49,5 +49,9 @@
     return online ? rpc("top_players") : readLocal();
   }
 
-  window.Leaderboard = { online, save, top };
+  async function isAdmin({ id, secret }) {
+    return online && (await rpc("is_admin", { p_id: id, p_secret: secret })) === true;
+  }
+
+  window.Leaderboard = { online, save, top, isAdmin };
 })();

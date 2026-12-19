@@ -26,6 +26,7 @@
         <button data-action="locker">Locker Room</button>
         <button data-action="board">Leaderboard</button>
       </div>
+      <button id="adminButton" class="hidden" data-action="admin">Admin Panel</button>
       <p class="keys">Move: A / D or ← / → &nbsp;•&nbsp; Jump: W, ↑ or Space &nbsp;•&nbsp; Dash: Shift or left click &nbsp;•&nbsp; Pause: Esc</p>
     </section>
 
@@ -71,6 +72,11 @@
       <header><h2>TOP 20</h2><button data-action="back">Back</button></header>
       <p id="boardNote"></p>
       <div id="rows"></div>
+    </section>
+
+    <section id="admin" class="screen panel hidden">
+      <header><h2>ADMIN PANEL</h2><button data-action="back">Back</button></header>
+      <p class="sub">Nothing here yet.</p>
     </section>
 
     <div id="touch" class="hidden">
