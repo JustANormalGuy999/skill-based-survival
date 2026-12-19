@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Skill Based Survival</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game"></canvas>
+
+    <div id="hud" class="hidden">
+      <div id="timer">0.00</div>
+      <div id="bestHud"></div>
+    </div>
+
+    <section id="menu" class="screen">
+      <h1>SKILL BASED <span>SURVIVAL</span></h1>
+      <p class="sub">Dodge the lasers. Jump between platforms. Last as long as you can.</p>
+      <canvas id="menuAvatar" class="hero"></canvas>
+      <label class="name">Username <input id="nameInput" maxlength="16" autocomplete="off" spellcheck="false"></label>
+      <button class="primary" data-action="play">PLAY</button>
+      <div class="row">
+        <button data-action="locker">Locker Room</button>
+        <button data-action="board">Leaderboard</button>
+      </div>
+      <p class="keys">Move: A / D or ← / → &nbsp;•&nbsp; Jump: W, ↑ or Space &nbsp;•&nbsp; Dash: Shift or left click &nbsp;•&nbsp; Pause: Esc</p>
+    </section>
+
+    <section id="over" class="screen hidden">
+      <h2 class="danger">ZAPPED</h2>
+      <div id="finalTime">0.00</div>
+      <p id="finalNote"></p>
+      <div id="unlocked"></div>
+      <button class="primary" data-action="play">PLAY AGAIN</button>
+      <div class="row">
+        <button data-action="locker">Locker Room</button>
+        <button data-action="board">Leaderboard</button>
+        <button data-action="menu">Menu</button>
+      </div>
+    </section>
+
+    <section id="pause" class="screen hidden">
+      <h2>PAUSED</h2>
+      <button class="primary" data-action="resume">RESUME</button>
+      <button data-action="menu">Quit to menu</button>
+    </section>
+
+    <section id="locker" class="screen panel hidden">
+      <header><h2>LOCKER ROOM</h2><button data-action="back">Back</button></header>
+      <div class="lockerBody">
+        <div class="preview">
+          <canvas id="lockerAvatar" class="hero big"></canvas>
+          <div id="lockerName"></div>
+          <div id="itemInfo">Pick an item. Locked items show how to earn them.</div>
+        </div>
+        <div class="shop">
+          <nav id="tabs">
+            <button data-tab="color">Cube Color</button>
+            <button data-tab="hat">Hats &amp; Accessories</button>
+            <button data-tab="trail">Trails</button>
+          </nav>
+          <div id="items"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="board" class="screen panel hidden">
+      <header><h2>TOP 20</h2><button data-action="back">Back</button></header>
+      <p id="boardNote"></p>
+      <div id="rows"></div>
+    </section>
+
+    <div id="touch" class="hidden">
+      <button data-key="left">◀</button>
+      <button data-key="right">▶</button>
+      <button data-key="dash">»</button>
+      <button data-key="jump">▲</button>
+    </div>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="cosmetics.js"></script>
+  <script src="leaderboard.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
