@@ -11,19 +11,43 @@ function Canvas.new(parent, z)
 	root.ZIndex = z or 1
 	root.Parent = parent
 	return setmetatable({
-		root = root, pool = {}, used = 0, shown = 0,
+		root = root, pool = {}, used = 0, shown = 0, groups = {}, groupsUsed = 0,
 		tx = 0, ty = 0, sx = 1, sy = 1, alpha = 1,
 	}, Canvas)
 end
 
+function Canvas:group()
+	self.used += 1
+	self.groupsUsed += 1
+	local slot = self.pool[self.used]
+	if slot then
+		slot.frame.Visible = false
+	end
+	local group = self.groups[self.groupsUsed]
+	if not group then
+		group = Canvas.new(self.root)
+		self.groups[self.groupsUsed] = group
+	end
+	group.root.ZIndex = self.used
+	group.root.Visible = true
+	group:begin()
+	group.alpha = self.alpha
+	return group
+end
+
 function Canvas:begin()
-	self.used = 0
+	self.used, self.groupsUsed = 0, 0
 	self.tx, self.ty, self.sx, self.sy, self.alpha = 0, 0, 1, 1, 1
 end
 
 function Canvas:finish()
 	for i = self.used + 1, self.shown do
-		self.pool[i].frame.Visible = false
+		if self.pool[i] then
+			self.pool[i].frame.Visible = false
+		end
+	end
+	for i = self.groupsUsed + 1, #self.groups do
+		self.groups[i].root.Visible = false
 	end
 	self.shown = self.used
 end
@@ -61,7 +85,6 @@ function Canvas:put(cx, cy, w, h, color, alpha, radius, rotation)
 		self.pool[i] = item
 	end
 	local frame = item.frame
-	frame.Visible = true
 	frame.Position = UDim2.fromOffset(cx, cy)
 	frame.Size = UDim2.fromOffset(w, h)
 	frame.Rotation = rotation or 0
@@ -69,6 +92,7 @@ function Canvas:put(cx, cy, w, h, color, alpha, radius, rotation)
 	frame.BackgroundTransparency = 1 - alpha * self.alpha
 	item.corner.CornerRadius = UDim.new(0, radius or 0)
 	item.stroke.Enabled = false
+	frame.Visible = true
 	return item
 end
 
@@ -114,6 +138,7 @@ function Canvas:poly(points, color, alpha, edge, edgeWidth)
 	end
 	local rows = math.clamp(math.ceil((bottom - top) / 1.5), 1, 40)
 	local step = (bottom - top) / rows
+	local group = self:group()
 	for row = 0, rows - 1 do
 		local y = top + (row + 0.5) * step
 		local hits = {}
@@ -127,10 +152,11 @@ function Canvas:poly(points, color, alpha, edge, edgeWidth)
 		for i = 1, #hits - 1, 2 do
 			local w = hits[i + 1] - hits[i]
 			if w > 0.2 then
-				self:put(hits[i] + w / 2, y, w, step + 0.35, color, alpha or 1)
+				group:put(hits[i] + w / 2, y, w, step + 0.35, color, alpha or 1)
 			end
 		end
 	end
+	group:finish()
 	if edge then
 		for i, a in points do
 			local b = points[i % #points + 1]

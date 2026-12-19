@@ -109,9 +109,46 @@ local function layer(z)
 	return f
 end
 local warnLayer = layer(4)
-local scene = Canvas.new(stage, 5)
+local playLayer = layer(5)
+local trailCanvas = Canvas.new(playLayer, 1)
+local cubeHolder = frame(playLayer, 0, 0, 1, 1, nil, 3)
+cubeHolder.BackgroundTransparency = 1
+local cubeCanvas = Canvas.new(cubeHolder)
+local function drawCube(x, y, size, look, face)
+	cubeHolder.Position = UDim2.fromOffset(math.round(x), math.round(y))
+	Art.drawAvatar(cubeCanvas, 0, 0, size, look, face)
+end
+local playCanvases = { trailCanvas, cubeCanvas }
+
+-- the shield and perfect dash effects are fixed to the cube, so they can't drift away from it
+local function ring(z, color, thickness)
+	local f = frame(cubeHolder, 0, 0, 0, 0, color, z)
+	f.AnchorPoint = Vector2.new(0.5, 0.5)
+	f.BackgroundTransparency = 1
+	f.Visible = false
+	make("UICorner", { CornerRadius = UDim.new(1, 0) }, f)
+	local stroke = make("UIStroke", { Color = color, Thickness = thickness }, f)
+	return f, stroke
+end
+local shield = ring(0, hex("#8ff0ff"), 3)
+local burst, burstStroke = ring(2, Color3.new(1, 1, 1), 4)
+local whiteout = frame(cubeHolder, 0, 0, 0, 0, Color3.new(1, 1, 1), 3)
+whiteout.AnchorPoint = Vector2.new(0.5, 0.5)
+corner(whiteout, 6)
+
+-- the cooldown bars keep their own frames too
+local function newBar(color)
+	local back = frame(cubeHolder, 0, 0, 0, 4, rgb(0, 0, 30), 5)
+	back.BackgroundTransparency = 0.4
+	back.Visible = false
+	local fill = frame(cubeHolder, 0, 0, 0, 4, color, 6)
+	fill.Visible = false
+	return { back = back, fill = fill }
+end
+local barFrames = { dash = newBar(hex("#8ff0ff")), slam = newBar(hex("#ffd83d")) }
 local beamLayer = layer(6)
 local front = Canvas.new(stage, 7)
+local particleLayer = layer(7)
 
 local timerLabel = label(stage, "0.00", 0, 14, W, 50, 46)
 local bestLabel = label(stage, "", 0, 62, W, 20, 14, UI.muted)
@@ -135,6 +172,13 @@ local function has(kind)
 end
 local sharing, shareIn = false, 0
 local watched, watchedTrail, watchedAt, beforeWatch = nil, {}, 0, "menu"
+
+local function clearParticles()
+	for _, p in particles do
+		p.frame:Destroy()
+	end
+	table.clear(particles)
+end
 
 local function unlocked(it)
 	return Cosmetics.isUnlocked(it, profile.stats, profile.gifts)
@@ -320,7 +364,7 @@ startRun = function()
 	time_, spawnIn, shake, jumps, close = 0, 0.5, 0, 0, 0
 	table.clear(lasers)
 	table.clear(trail)
-	table.clear(particles)
+	clearParticles()
 	releaseAll()
 	body = {
 		x = W / 2, y = GROUND.y - HALF, vx = 0, vy = 0, grounded = true, coyote = 0, buffer = 0, squash = 0,
@@ -343,7 +387,9 @@ local function die()
 	shake = 14
 	for _ = 1, 40 do
 		local a, s = rand(0, math.pi * 2), rand(80, 400)
-		table.insert(particles, { x = body.x, y = body.y, vx = math.cos(a) * s, vy = math.sin(a) * s - 150, life = rand(0.4, 1) })
+		local color = profile.color == "rainbow" and Color3.new(1, 1, 1) or Art.fill(profile.color, clock)
+		local piece = frame(particleLayer, body.x - 3, body.y - 3, 6, 6, color)
+		table.insert(particles, { frame = piece, x = body.x, y = body.y, vx = math.cos(a) * s, vy = math.sin(a) * s - 150, life = rand(0.4, 1) })
 	end
 	setState("dying")
 end
@@ -374,7 +420,10 @@ local function update(dt)
 		p.vy += 900 * dt
 		p.life -= dt
 		if p.life <= 0 then
+			p.frame:Destroy()
 			table.remove(particles, i)
+		else
+			p.frame.Position = UDim2.fromOffset(p.x - 3, p.y - 3)
 		end
 	end
 
@@ -518,7 +567,7 @@ local tellBox, adminButton
 local function preview(c, w, h, size)
 	c:begin()
 	local cx = w * (profile.trail == "none" and 0.5 or 0.62)
-	local cy = h * 0.66 + math.sin(clock * 2.5) * 3
+	local cy = h * 0.66
 	local points = {}
 	for i = 0, 29 do
 		table.insert(points, { cx - (29 - i) * w * 0.017, cy + math.sin((29 - i) * 0.22) * (29 - i) * 0.25 })
@@ -870,15 +919,15 @@ remotes.Frames.OnClientEvent:Connect(function(data, host)
 end)
 
 ---------- drawing ----------
-local function drawWorld(c, top)
+local function drawWorld(top)
 	if state == "watch" then
 		local f, host = watched.frame, watched.host
 		timerLabel.Text = f.inRun and string.format("%.2f", f.time) or "waiting for a run..."
 		liveLabel.Text = `🔴 LIVE: you are watching {host.name}`
 		if f.inRun then
 			if not f.dead then
-				Art.drawTrail(c, watchedTrail, f.size, host, clock)
-				Art.drawAvatar(c, f.x, f.y + (f.size / 2) * (1 - f.face.sy), f.size, host, f.face)
+				Art.drawTrail(trailCanvas, watchedTrail, f.size, host, clock)
+				drawCube(f.x, f.y + (f.size / 2) * (1 - f.face.sy), f.size, host, f.face)
 			end
 		end
 		return
@@ -889,30 +938,36 @@ local function drawWorld(c, top)
 
 	timerLabel.Text = string.format("%.2f", time_)
 	if not body.dead then
-		Art.drawTrail(c, trail, SIZE, profile, clock)
+		Art.drawTrail(trailCanvas, trail, SIZE, profile, clock)
 		local face = faceOptions()
 		if body.safe > 0 then
-			c:outline(body.x - SIZE * 0.95, body.y - SIZE * 0.95, SIZE * 1.9, SIZE * 1.9, SIZE * 0.95, hex("#8ff0ff"), 3)
-			c.alpha = 0.55
+			shield.Size = UDim2.fromOffset(SIZE * 1.9, SIZE * 1.9)
+			shield.Visible = true
 		end
-		Art.drawAvatar(c, body.x, body.y + HALF * (1 - face.sy), SIZE, profile, face)
-		c.alpha = 1
+		drawCube(body.x, body.y + HALF * (1 - face.sy), SIZE, profile, face)
 		if body.flash > 0 then
 			local k = body.flash / FLASH_TIME
 			local r = SIZE * (1.7 - 0.8 * k)
-			c:rect(body.x - HALF, body.y - HALF, SIZE, SIZE, Color3.new(1, 1, 1), 0.8 * k, SIZE * 0.16)
-			c:outline(body.x - r, body.y - r, r * 2, r * 2, r, Color3.new(1, 1, 1), 4, k)
+			burst.Size = UDim2.fromOffset(r * 2, r * 2)
+			burstStroke.Transparency = 1 - k
+			whiteout.Size = UDim2.fromOffset(SIZE, SIZE)
+			whiteout.BackgroundTransparency = 1 - 0.8 * k
+			burst.Visible, whiteout.Visible = true, true
 		end
 		-- cooldown bars: the newest goes underneath, and they move up as the ones above finish
-		local barY = body.y + HALF + 7
+		local barY = math.round(HALF * face.sy + 7) -- measured from the cube's centre, just under its feet
 		for _, name in body.bars do
-			local left, total, color = body.cooldown, DASH_COOLDOWN, hex("#8ff0ff")
+			local left, total = body.cooldown, DASH_COOLDOWN
 			if name == "slam" then
-				left, total, color = body.slamCooldown, SLAM_COOLDOWN, hex("#ffd83d")
+				left, total = body.slamCooldown, SLAM_COOLDOWN
 			end
 			if left > 0 then
-				c:rect(body.x - HALF, barY, SIZE, 4, rgb(0, 0, 30), 0.6)
-				c:rect(body.x - HALF, barY, SIZE * (1 - left / total), 4, color)
+				local bar = barFrames[name]
+				bar.back.Position = UDim2.fromOffset(-math.floor(HALF), barY)
+				bar.back.Size = UDim2.fromOffset(SIZE, 4)
+				bar.fill.Position = bar.back.Position
+				bar.fill.Size = UDim2.fromOffset(SIZE * (1 - left / total), 4)
+				bar.back.Visible, bar.fill.Visible = true, true
 				barY += 7
 			end
 		end
@@ -929,10 +984,6 @@ local function drawWorld(c, top)
 		end
 		hole(80, 0.6)
 		hole(140, 0.95)
-	end
-	local spark = profile.color == "rainbow" and Color3.new(1, 1, 1) or Art.fill(profile.color, clock)
-	for _, p in particles do
-		top:rect(p.x - 3, p.y - 3, 6, 6, spark)
 	end
 end
 
@@ -958,10 +1009,28 @@ local function draw()
 	disco.Visible = has("disco")
 	disco.BackgroundColor3 = Color3.fromHSV((clock * 240 / 360) % 1, 0.8, 1)
 
-	scene:begin()
+	for _, c in playCanvases do
+		c:begin()
+	end
+	local alive = (state == "play" or state == "dying" or state == "pause") and not body.dead
+	cubeHolder.Visible = alive or (state == "watch" and watched.frame.inRun and not watched.frame.dead) or false
+	if not (alive and body.safe > 0) then
+		shield.Visible = false
+	end
+	if not (alive and body.flash > 0) then
+		burst.Visible, whiteout.Visible = false, false
+	end
+	if not (alive and body.cooldown > 0) then
+		barFrames.dash.back.Visible, barFrames.dash.fill.Visible = false, false
+	end
+	if not (alive and body.slamCooldown > 0) then
+		barFrames.slam.back.Visible, barFrames.slam.fill.Visible = false, false
+	end
 	front:begin()
-	drawWorld(scene, front)
-	scene:finish()
+	drawWorld(front)
+	for _, c in playCanvases do
+		c:finish()
+	end
 	front:finish()
 
 	local beams = {}
@@ -971,6 +1040,7 @@ local function draw()
 		beams = lasers
 	end
 	drawLasers(beams)
+	particleLayer.Visible = state == "play" or state == "dying" or state == "pause"
 
 	if state == "menu" then
 		preview(menuPicture, 128, 128, 44)

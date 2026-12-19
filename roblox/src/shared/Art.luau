@@ -210,8 +210,11 @@ function Art.drawAvatar(c, x, y, size, loadout, opts)
 		if opts.dead then
 			c:line(ex - 0.09, ey - 0.09, ex + 0.09, ey + 0.09, 0.065, DARK)
 			c:line(ex + 0.09, ey - 0.09, ex - 0.09, ey + 0.09, 0.065, DARK)
+			c:rect(ex, ey, 0, 0, DARK, 0)
 		elseif opts.blink then
 			c:rect(ex - 0.12, ey - 0.025, 0.24, 0.05, DARK, 1, 0.025)
+			c:rect(ex, ey, 0, 0, DARK, 0)
+			c:rect(ex, ey, 0, 0, DARK, 0)
 		else
 			c:circle(ex, ey, opts.scared and 0.165 or 0.145, WHITE)
 			c:circle(ex + lookX * 0.06, ey + lookY * 0.06, opts.scared and 0.055 or 0.078, DARK)
