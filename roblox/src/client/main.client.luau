@@ -729,7 +729,7 @@ Tutorial.init(stage, function()
 	remotes.TutorialDone:FireServer()
 	setState("menu")
 end)
-button(menu, "How to Play", 20, 20, 150, 38, Tutorial.play, 14)
+button(menu, "How to Play", 790, 66, 150, 38, Tutorial.play, 14)
 soundButton = button(menu, "Sound: On (M)", 790, 20, 150, 38, toggleSound, 14)
 tellBox = UI.input(menu, "Private message to the admin (press Enter)", 300, 494, 360, 38)
 tellBox.FocusLost:Connect(function(enter)
@@ -781,7 +781,7 @@ end
 
 -- locker room
 local locker = screen("locker", 0.03)
-label(locker, "LOCKER ROOM", 30, 20, 300, 40, 32)
+label(locker, "LOCKER ROOM", 330, 20, 300, 40, 32)
 backButton(locker)
 local panel = frame(locker, 30, 80, 240, 494, nil, 5)
 corner(panel, 14)
@@ -864,7 +864,7 @@ end
 
 -- leaderboard
 local board = screen("board", 0.03)
-label(board, "LEADERBOARD", 30, 20, 300, 40, 32)
+label(board, "LEADERBOARD", 330, 20, 300, 40, 32)
 backButton(board)
 local boardNote = label(board, "", 0, 114, W, 20, 14, UI.muted)
 local list = UI.scroll(board, 160, 140, 652, 444)

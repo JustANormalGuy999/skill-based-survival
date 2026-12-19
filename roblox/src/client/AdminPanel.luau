@@ -22,7 +22,7 @@ AdminPanel.inbox = {} -- private messages sent to the admin
 
 -- screen: the admin Frame. context: { back, isSharing, setSharing }
 function AdminPanel.build(screen, context)
-	UI.label(screen, "ADMIN PANEL", 30, 16, 300, 40, 32)
+	UI.label(screen, "ADMIN PANEL", 330, 16, 300, 40, 32)
 	UI.button(screen, "Back", 830, 16, 100, 40, context.back)
 	local note = UI.label(screen, "", 30, 108, 660, 22, 14, UI.muted)
 	local body = UI.scroll(screen, 30, 136, 660, 448)
