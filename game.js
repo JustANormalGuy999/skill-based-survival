@@ -41,8 +41,21 @@
   }
   persist();
 
+  const randomName = () => "Player" + Math.floor(100000 + Math.random() * 900000);
+
   async function sync() {
-    const rank = await Board.save({ ...profile, best: profile.stats.best });
+    let rank;
+    try {
+      rank = await Board.save({ ...profile, best: profile.stats.best });
+    } catch (e) {
+      if (e.message !== "name taken") throw e;
+      // someone else got this name first: take a free one so the time still counts
+      profile.name = randomName();
+      persist();
+      $("nameInput").value = profile.name;
+      $("nameNote").textContent = `Your old name was taken, so you are now ${profile.name}.`;
+      rank = await Board.save({ ...profile, best: profile.stats.best });
+    }
     if (rank != null) {
       const s = profile.stats;
       s.bestRank = s.bestRank == null ? rank : Math.min(s.bestRank, rank);
@@ -561,14 +574,27 @@
     }
   });
 
-  $("nameInput").addEventListener("input", (e) => {
-    const name = e.target.value.trim().slice(0, 16);
-    if (!name) return;
-    profile.name = name;
+  // A new name is only kept once the leaderboard confirms nobody else has it.
+  let nameRequest = 0;
+  $("nameInput").addEventListener("change", async (e) => {
+    const input = e.target, note = $("nameNote");
+    const name = input.value.trim().slice(0, 16);
+    const request = ++nameRequest;
+    if (!name || name === profile.name) { input.value = profile.name; note.textContent = ""; return; }
+    note.textContent = "Checking name…";
+    try {
+      await Board.save({ ...profile, name, best: profile.stats.best }, true);
+    } catch (err) {
+      if (request !== nameRequest) return;
+      input.value = profile.name;
+      note.textContent = err.message === "name taken" ? `"${name}" is taken. Try another.` : "Could not check that name. Try again.";
+      return;
+    }
+    if (request !== nameRequest) return;
+    profile.name = input.value = name;
     persist();
-    queueSync();
+    note.textContent = "Name saved.";
   });
-  $("nameInput").addEventListener("blur", (e) => (e.target.value = profile.name));
 
   // ---------- loop ----------
   const STEP = 1 / 120;

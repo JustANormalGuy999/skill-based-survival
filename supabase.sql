@@ -1,4 +1,5 @@
--- Run this once in the Supabase dashboard: SQL Editor → New query → paste → Run.
+-- Run in the Supabase dashboard: SQL Editor → New query → paste → Run.
+-- Safe to run again after the file changes; saved times are kept.
 
 create table if not exists public.players (
   id         uuid primary key,
@@ -7,11 +8,27 @@ create table if not exists public.players (
   color      text not null check (char_length(color) <= 20),
   hat        text not null check (char_length(hat) <= 20),
   trail      text not null check (char_length(trail) <= 20),
-  best       numeric(8,2) not null check (best > 0 and best < 3600),
+  best       numeric(8,2) not null check (best >= 0 and best < 3600),
   updated_at timestamptz not null default now()
 );
 
 create index if not exists players_best_idx on public.players (best desc);
+
+-- A best of 0 means the player has claimed a name but not set a time yet.
+alter table public.players drop constraint if exists players_best_check;
+alter table public.players add constraint players_best_check check (best >= 0 and best < 3600);
+
+-- Names are unique, ignoring capitals. Any existing repeats get a number added;
+-- the player with the best time keeps the plain name.
+update public.players p
+set name = left(p.name, 11) || '-' || left(p.id::text, 4)
+from (
+  select id, row_number() over (partition by lower(name) order by best desc, updated_at) as n
+  from public.players
+) d
+where d.id = p.id and d.n > 1;
+
+create unique index if not exists players_name_key on public.players (lower(name));
 
 -- No direct table access: the game only goes through the two functions below.
 alter table public.players enable row level security;
@@ -41,7 +58,14 @@ begin
     raise exception 'wrong secret';
   end if;
 
+  if my_best = 0 then
+    return null;  -- name claimed, no place yet
+  end if;
+
   return (select count(*) + 1 from players where best > my_best);
+exception
+  when unique_violation then
+    raise exception 'name taken';
 end;
 $$;
 
@@ -51,6 +75,7 @@ language sql stable security definer set search_path = public
 as $$
   select p.id, p.name, p.color, p.hat, p.trail, p.best
   from players p
+  where p.best > 0
   order by p.best desc, p.updated_at
   limit 20;
 $$;

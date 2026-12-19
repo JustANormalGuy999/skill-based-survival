@@ -15,7 +15,10 @@
       body: JSON.stringify(body || {}),
       signal: AbortSignal.timeout(8000),
     });
-    if (!res.ok) throw new Error(`Leaderboard error ${res.status}`);
+    if (!res.ok) {
+      const info = await res.json().catch(() => ({}));
+      throw new Error(info.message || `Leaderboard error ${res.status}`);
+    }
     return res.json();
   }
 
@@ -24,9 +27,11 @@
   };
 
   // Saves name, look and best time. Returns the player's global rank, or null.
-  async function save(player) {
+  // claim: also save with no time yet, to reserve the name.
+  // Throws "name taken" if another player has the name.
+  async function save(player, claim = false) {
     const { id, secret, name, color, hat, trail, best } = player;
-    if (!(best > 0)) return null;
+    if (!(best > 0) && !(claim && online)) return null;
     if (online) {
       return rpc("save_player", {
         p_id: id, p_secret: secret, p_name: name,
