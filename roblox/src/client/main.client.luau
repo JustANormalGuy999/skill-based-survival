@@ -698,7 +698,7 @@ local function primary(b)
 end
 
 local menu = screen("menu", 0.18)
-local title = label(menu, 'SKILL BASED <font color="#5fa0ff">SURVIVAL</font>', 0, 62, W, 64, 52)
+local title = label(menu, 'UNTITLED <font color="#5fa0ff">SURVIVAL</font>', 0, 62, W, 64, 52)
 title.RichText = true
 title.Font = Enum.Font.GothamBlack
 make("UIStroke", { Color = hex("#06103a"), Thickness = 3 }, title)
