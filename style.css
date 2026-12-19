@@ -90,3 +90,8 @@ select, #adminTools input, #chatInput { font: inherit; color: #fff; background: 
 .toast { max-width: 340px; font-size: 13px; padding: 4px 10px; background: #081236cc; border-radius: 8px; overflow-wrap: anywhere; }
 #stopSharing { position: absolute; top: 10px; right: 10px; background: #b3122f; border-color: #ff8a98; z-index: 5; }
 #banned { z-index: 6; justify-content: center; }
+#banner:not(.hidden) { display: flex; align-items: center; justify-content: center; gap: 14px; }
+#banner.shoutout:not(.hidden) { flex-direction: column; gap: 2px; }
+#banner small { display: block; font-size: 14px; font-weight: 600; opacity: .85; }
+#banner canvas { width: 72px; height: 72px; flex: none; }
+#banner div { overflow-wrap: anywhere; }

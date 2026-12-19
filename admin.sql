@@ -137,7 +137,7 @@ begin
         and (e.target = me.id or (e.target is null and (not me.is_admin or e.kind = 'double')))
     ), '[]'::jsonb),
     'messages', coalesce((
-      select jsonb_agg(to_jsonb(m) order by m.id)
+      select jsonb_agg(to_jsonb(m) || jsonb_build_object('color', p.color, 'hat', p.hat, 'trail', p.trail) order by m.id)
       from (
         select id, sender, sender_name, kind, body,
                extract(epoch from now() - created_at) as age
@@ -145,6 +145,7 @@ begin
         where id > p_after and (kind <> 'private' or me.is_admin or sender = me.id)
         order by id desc limit 40
       ) m
+      left join players p on p.id = m.sender
     ), '[]'::jsonb)
   );
 end;

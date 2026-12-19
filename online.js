@@ -50,7 +50,8 @@
   function receive(m) {
     lastMessage = Math.max(lastMessage, m.id);
     if (m.kind === "broadcast" || m.kind === "shoutout") {
-      if (m.age < 15) banner(m.kind === "shoutout" ? `📣 SHOUTOUT TO ${m.body}! 📣` : m.body, m.kind);
+      if (m.age < 15 && !messages.has(m.id)) banner(m);
+      messages.set(m.id, m);
       return;
     }
     if (messages.has(m.id)) return;
@@ -60,10 +61,26 @@
   }
 
   let bannerTimer;
-  function banner(text, kind) {
+  // broadcasts show who sent them with their avatar; shoutouts show the name only
+  function banner(m) {
     const b = $("banner");
-    b.textContent = text;
-    b.className = kind;
+    b.textContent = "";
+    b.className = m.kind;
+    if (m.kind === "shoutout") {
+      b.append(el("small", "", `${m.sender_name} says`), el("div", "", `📣 SHOUTOUT TO ${m.body}! 📣`));
+    } else {
+      if (m.color) {
+        const face = el("canvas");
+        face.width = face.height = 144;
+        const c = face.getContext("2d");
+        c.scale(2, 2);
+        window.Cosmetics.drawAvatar(c, 36, 44, 34, m, { t: 1 });
+        b.append(face);
+      }
+      const words = el("div");
+      words.append(el("small", "", m.sender_name), el("div", "", m.body));
+      b.append(words);
+    }
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(() => (b.className = "hidden"), 6000);
   }
@@ -75,10 +92,11 @@
   }
 
   // ---------- chat ----------
+  const chatMessages = () => [...messages.values()].filter((m) => m.kind === "chat" || m.kind === "private");
   function renderChat() {
     const list = $("chatList");
     list.textContent = "";
-    for (const m of [...messages.values()].slice(-40)) {
+    for (const m of chatMessages().slice(-40)) {
       const line = el("div", m.kind === "private" ? "line private" : "line");
       line.append(el("b", "", (m.kind === "private" ? "🔒 " : "") + m.sender_name + ": "), m.body);
       list.append(line);
@@ -210,7 +228,7 @@
         list.append(el("div", "line", `${p.name}: ${p.playing ? "playing, " + Number(p.run_time).toFixed(1) + "s" : "in menu"}`));
       }
     } else if (tab === "chat") {
-      for (const m of [...messages.values()].slice(-40).reverse()) {
+      for (const m of chatMessages().slice(-40).reverse()) {
         const line = el("div", "line");
         line.append(
           button("Delete", () => { messages.delete(m.id); renderChat(); act("delete_message", String(m.id)); }, "small"),
