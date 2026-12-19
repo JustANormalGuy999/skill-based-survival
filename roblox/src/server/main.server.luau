@@ -64,6 +64,7 @@ local announceRemote = remote("RemoteEvent", "Announce")
 local changedRemote = remote("RemoteEvent", "ProfileChanged")
 local framesRemote = remote("RemoteEvent", "Frames")
 local tellRemote = remote("RemoteEvent", "Tell")
+local tutorialRemote = remote("RemoteEvent", "TutorialDone")
 remotes.Parent = ReplicatedStorage
 
 ---------- profiles ----------
@@ -71,7 +72,7 @@ local profiles, loaded, runs, names = {}, {}, {}, {}
 
 local function defaults()
 	return {
-		color = "blue", hat = "none", trail = "none", gifts = {}, banned = false, muted = false, epoch = world.epoch,
+		color = "blue", hat = "none", trail = "none", tutorial = false, gifts = {}, banned = false, muted = false, epoch = world.epoch,
 		stats = { runs = 0, best = 0, total = 0, jumps = 0, close = 0, bestRank = 0 },
 	}
 end
@@ -134,38 +135,110 @@ local function refresh(player)
 end
 
 ---------- leaderboard ----------
-local boardCache, boardTime = {}, -100
+local boardCache = {} -- name -> { rows, time }
+local friendCache = {} -- userId -> { set, time }
+
+-- a new board every Monday (UTC), and whenever the admin resets
+local function weekName()
+	return `week_{math.floor((os.time() + 3 * 86400) / 604800)}_{world.epoch}`
+end
+local function weekStore()
+	return DataStoreService:GetOrderedDataStore(weekName())
+end
+local function secondsToReset()
+	return 604800 - (os.time() + 3 * 86400) % 604800
+end
+
+local function rowFor(userId, centiseconds)
+	if not names[userId] then
+		local found, name = pcall(Players.GetNameFromUserIdAsync, Players, userId)
+		names[userId] = found and name or "Player"
+	end
+	local profile = profiles[userId]
+	if not profile then
+		local found, saved = pcall(function()
+			return profileStore:GetAsync(tostring(userId))
+		end)
+		profile = found and saved or defaults()
+	end
+	return {
+		userId = userId, name = names[userId], best = centiseconds / 100,
+		color = profile.color, hat = profile.hat, admin = isAdminId(userId),
+	}
+end
+
+-- the first 20 entries of an ordered store that `only` (a set of user IDs, or nil) allows
+local function readTop(store, only)
+	local list = {}
+	local pages = store:GetSortedAsync(false, only and 100 or 20)
+	for _ = 1, only and 5 or 1 do
+		for _, entry in pages:GetCurrentPage() do
+			local userId = tonumber(entry.key)
+			if (not only or only[userId]) and #list < 20 then
+				table.insert(list, rowFor(userId, entry.value))
+			end
+		end
+		if #list >= 20 or pages.IsFinished then
+			break
+		end
+		pages:AdvanceToNextPageAsync()
+	end
+	return list
+end
+
+local function cached(name, force, read)
+	local entry = boardCache[name]
+	if entry and not force and os.clock() - entry.time < 30 then
+		return entry.rows
+	end
+	local ok, rows = pcall(read)
+	if ok then
+		boardCache[name] = { rows = rows, time = os.clock() }
+		return rows
+	end
+	return entry and entry.rows or {}
+end
 
 local function topRows(force)
-	if not force and os.clock() - boardTime < 30 then
-		return boardCache
+	return cached("all", force, function()
+		return readTop(bestStore)
+	end)
+end
+
+local function weekRows()
+	return cached(weekName(), false, function()
+		return readTop(weekStore())
+	end)
+end
+
+local function friendSet(userId)
+	local entry = friendCache[userId]
+	if entry and os.clock() - entry.time < 300 then
+		return entry.set
 	end
-	local ok, rows = pcall(function()
-		local list = {}
-		for _, entry in bestStore:GetSortedAsync(false, 20):GetCurrentPage() do
-			local userId = tonumber(entry.key)
-			if not names[userId] then
-				local found, name = pcall(Players.GetNameFromUserIdAsync, Players, userId)
-				names[userId] = found and name or "Player"
+	local set = { [userId] = true }
+	local ok = pcall(function()
+		local pages = Players:GetFriendsAsync(userId)
+		while true do
+			for _, friend in pages:GetCurrentPage() do
+				set[friend.Id] = true
 			end
-			local profile = profiles[userId]
-			if not profile then
-				local found, saved = pcall(function()
-					return profileStore:GetAsync(tostring(userId))
-				end)
-				profile = found and saved or defaults()
+			if pages.IsFinished then
+				break
 			end
-			table.insert(list, {
-				userId = userId, name = names[userId], best = entry.value / 100,
-				color = profile.color, hat = profile.hat, admin = isAdminId(userId),
-			})
+			pages:AdvanceToNextPageAsync()
 		end
-		return list
 	end)
 	if ok then
-		boardCache, boardTime = rows, os.clock()
+		friendCache[userId] = { set = set, time = os.clock() }
 	end
-	return boardCache
+	return set
+end
+
+local function friendRows(userId)
+	return cached("friends_" .. userId, false, function()
+		return readTop(bestStore, friendSet(userId))
+	end)
 end
 
 ---------- admin effects ----------
@@ -227,7 +300,7 @@ local function apply(message)
 		end
 	elseif message.type == "reset" then
 		world.epoch = message.epoch
-		boardTime = -100
+		table.clear(boardCache)
 		for _, player in Players:GetPlayers() do
 			local profile = getProfile(player)
 			profile.stats.best, profile.epoch = 0, world.epoch
@@ -277,11 +350,16 @@ equipRemote.OnServerInvoke = function(player, kind, itemId)
 		local it = Cosmetics.find(kind, itemId)
 		if it.id == itemId and Cosmetics.isUnlocked(it, profile.stats, view(player).gifts) then
 			profile[kind] = itemId
-			boardTime = -100
+			table.clear(boardCache)
 		end
 	end
 	return view(player)
 end
+
+tutorialRemote.OnServerEvent:Connect(function(player)
+	getProfile(player).tutorial = true
+	save(player.UserId)
+end)
 
 startRemote.OnServerEvent:Connect(function(player)
 	runs[player.UserId] = { started = os.clock(), tainted = #effectsFor(player) > 0 }
@@ -318,6 +396,18 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close)
 		end)
 	end
 
+	local week = weekName()
+	if profile.week ~= week then
+		profile.week, profile.weekBest = week, 0
+	end
+	if seconds > profile.weekBest then
+		profile.weekBest = math.floor(seconds * 100) / 100
+		pcall(function()
+			weekStore():SetAsync(tostring(id), math.floor(seconds * 100))
+		end)
+		boardCache[week] = nil
+	end
+
 	local rank = 0
 	for place, row in topRows(newBest) do
 		if row.userId == id then
@@ -331,7 +421,12 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close)
 	return view(player), rank
 end
 
-boardRemote.OnServerInvoke = function()
+boardRemote.OnServerInvoke = function(player, kind)
+	if kind == "week" then
+		return weekRows(), secondsToReset()
+	elseif kind == "friends" then
+		return friendRows(player.UserId)
+	end
 	return topRows(false)
 end
 
@@ -401,10 +496,14 @@ local function removeTime(userId)
 	pcall(function()
 		bestStore:RemoveAsync(tostring(userId))
 	end)
+	pcall(function()
+		weekStore():RemoveAsync(tostring(userId))
+	end)
 	change(userId, function(profile)
 		profile.stats.best = 0
+		profile.weekBest = 0
 	end)
-	boardTime = -100
+	table.clear(boardCache)
 end
 
 adminRemote.OnServerInvoke = function(admin, action, target, value)
@@ -454,7 +553,7 @@ adminRemote.OnServerInvoke = function(admin, action, target, value)
 				end
 			end
 		end)
-		boardCache = {}
+		table.clear(boardCache)
 		broadcast({ type = "reset", epoch = world.epoch })
 	elseif (action == "mute" or action == "unmute") and targetPlayer and not isAdminId(targetId) then
 		change(targetId, function(profile)

@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
 
@@ -11,6 +12,9 @@ local Art = require(ReplicatedStorage.Shared.Art)
 local UI = require(script.Parent.UI)
 local AdminPanel = require(script.Parent.AdminPanel)
 local Loading = require(script.Parent.Loading)
+local Sounds = require(script.Parent.Sounds)
+local Scenery = require(script.Parent.Scenery)
+local Tutorial = require(script.Parent.Tutorial)
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 
 local player = Players.LocalPlayer
@@ -55,17 +59,22 @@ task.spawn(function()
 	end
 end)
 
-local profile = Loading.run(player:WaitForChild("PlayerGui"), function()
-	return remotes.GetProfile:InvokeServer()
-end)
+local loading = Loading.start(player:WaitForChild("PlayerGui"))
+loading:step(0.1, "Joining the game")
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+loading:step(0.2, "Loading your save")
+local profile = remotes.GetProfile:InvokeServer()
+loading:assets(Sounds.instances(), 0.3, 0.6, "Loading sounds")
+loading:step(0.65, "Building the arena")
 
 ---------- stage ----------
 local gui = make("ScreenGui", {
 	Name = "Game", IgnoreGuiInset = true, ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, player:WaitForChild("PlayerGui"))
 
-local backdrop = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, gui)
-make("UIGradient", { Rotation = 90, Color = ColorSequence.new(hex("#0b2275"), hex("#1d55c9")) }, backdrop)
+Scenery.backdrop(gui)
 
 local stage = make("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
@@ -73,35 +82,8 @@ local stage = make("Frame", {
 }, gui)
 local scale = make("UIScale", {}, stage)
 
--- grid, stars, platforms, then everything that moves
-for x = -EDGE + 24, W + EDGE, 48 do
-	frame(stage, x, -100, 1, H + 200, rgb(150, 190, 255), 1).BackgroundTransparency = 0.87
-end
-for y = 0, H, 48 do
-	frame(stage, -EDGE, y, W + EDGE * 2, 1, rgb(150, 190, 255), 1).BackgroundTransparency = 0.87
-end
-local stars = {}
-for _ = 1, 200 do
-	local r = rand(0.6, 2)
-	local dot = frame(stage, rand(-EDGE, W + EDGE), rand(0, H), r, r, hex("#9fb8ff"), 2)
-	table.insert(stars, { dot = dot, phase = rand(0, 7) })
-end
-local disco = frame(stage, -EDGE, -300, W + EDGE * 2, H + 600, Color3.new(), 0)
-disco.BackgroundTransparency = 0.6
-disco.Visible = false
-
-local ground = frame(stage, -EDGE, GROUND.y, W + EDGE * 2, H - GROUND.y + 300, hex("#081236"), 3)
-frame(ground, 0, 0, W + EDGE * 2, 4, hex("#7fb0ff"), 3)
-for _, p in PLATFORMS do
-	for i = 3, 1, -1 do -- soft glow
-		local glow = frame(stage, p.x - i * 4, p.y - i * 4, p.w + i * 8, 22 + i * 8, hex("#3d74ff"), 3)
-		glow.BackgroundTransparency = 0.7 + i * 0.07
-		corner(glow, 7 + i * 4)
-	end
-	local block = frame(stage, p.x, p.y, p.w, 22, hex("#081236"), 3)
-	corner(block, 7)
-	frame(block, 6, 0, p.w - 12, 4, hex("#5b92ff"), 3)
-end
+-- the still scenery, then everything that moves
+local stars, disco = Scenery.build(stage, W, H, EDGE, PLATFORMS, GROUND)
 
 local function layer(z)
 	local f = frame(stage, 0, 0, W, H, nil, z)
@@ -114,11 +96,31 @@ local trailCanvas = Canvas.new(playLayer, 1)
 local cubeHolder = frame(playLayer, 0, 0, 1, 1, nil, 3)
 cubeHolder.BackgroundTransparency = 1
 local cubeCanvas = Canvas.new(cubeHolder)
+local glows = {}
+for i = 1, 3 do
+	local glow = frame(cubeHolder, 0, 0, 0, 0, nil, 0)
+	glow.AnchorPoint = Vector2.new(0.5, 0.5)
+	glow.BackgroundTransparency = 0.78 + i * 0.055
+	make("UICorner", { CornerRadius = UDim.new(0.3, 0) }, glow)
+	glows[i] = glow
+end
 local function drawCube(x, y, size, look, face)
 	cubeHolder.Position = UDim2.fromOffset(math.round(x), math.round(y))
+	local color = Art.fill(look.color, face.t or 0)
+	for i, glow in glows do
+		glow.Size = UDim2.fromOffset(size * (1 + i * 0.22), size * (1 + i * 0.22))
+		glow.BackgroundColor3 = color
+	end
 	Art.drawAvatar(cubeCanvas, 0, 0, size, look, face)
 end
 local playCanvases = { trailCanvas, cubeCanvas }
+
+local function round(f)
+	make("UICorner", { CornerRadius = UDim.new(1, 0) }, f)
+	return f
+end
+local shadow = round(frame(playLayer, 0, 0, 0, 0, Color3.new(), 0))
+shadow.AnchorPoint = Vector2.new(0.5, 0.5)
 
 -- the shield and perfect dash effects are fixed to the cube, so they can't drift away from it
 local function ring(z, color, thickness)
@@ -149,6 +151,18 @@ local barFrames = { dash = newBar(hex("#8ff0ff")), slam = newBar(hex("#ffd83d"))
 local beamLayer = layer(6)
 local front = Canvas.new(stage, 7)
 local particleLayer = layer(7)
+local shockwave, shockStroke -- only exists while a slam ring is spreading
+local shockAge = 1
+local function newShockwave(x, y)
+	if shockwave then
+		shockwave:Destroy()
+	end
+	shockwave = round(frame(particleLayer, x, y, 0, 0, nil, 1))
+	shockwave.AnchorPoint = Vector2.new(0.5, 0.5)
+	shockwave.BackgroundTransparency = 1
+	shockStroke = make("UIStroke", { Color = hex("#d5e8ff"), Thickness = 3 }, shockwave)
+	shockAge = 0
+end
 
 local timerLabel = label(stage, "0.00", 0, 14, W, 50, 46)
 local bestLabel = label(stage, "", 0, 62, W, 20, 14, UI.muted)
@@ -156,7 +170,17 @@ local liveLabel = label(stage, "", 0, H - 36, W, 24, 18, rgb(255, 138, 152))
 local eventLabel = label(stage, "", 14, 60, 260, 22, 16, rgb(255, 212, 94))
 for _, text in { timerLabel, bestLabel, liveLabel, eventLabel } do
 	text.ZIndex = 8
+	text.TextStrokeColor3 = rgb(5, 12, 40)
+	text.TextStrokeTransparency = 0.35
 end
+timerLabel.Font = Enum.Font.GothamBlack
+local popup = label(stage, "", 0, 0, 240, 28, 20, hex("#fff3a8"))
+popup.AnchorPoint = Vector2.new(0.5, 1)
+popup.Font = Enum.Font.GothamBlack
+popup.TextStrokeTransparency = 0.2
+popup.ZIndex = 8
+popup.Visible = false
+local popupLeft = 0
 eventLabel.TextXAlignment = Enum.TextXAlignment.Left
 
 ---------- state ----------
@@ -180,6 +204,27 @@ local function clearParticles()
 	table.clear(particles)
 end
 
+local function emit(x, y, count, o)
+	for _ = 1, count do
+		if #particles >= 220 then
+			return
+		end
+		local angle = o.angle and rand(o.angle[1], o.angle[2]) or rand(0, math.pi * 2)
+		local speed = rand(o.speed * 0.3, o.speed)
+		local size = rand(o.size * 0.6, o.size * 1.2)
+		local piece = frame(particleLayer, x - size / 2, y - size / 2, size, size, o.color, 2)
+		corner(piece, 2)
+		table.insert(particles, {
+			frame = piece, x = x, y = y, size = size, vx = math.cos(angle) * speed, vy = math.sin(angle) * speed - (o.lift or 0),
+			gravity = o.gravity or 900, life = rand(o.life * 0.5, o.life),
+		})
+	end
+end
+
+local function dust(x, y, count)
+	emit(x, y, count, { color = hex("#a9c8ff"), size = 5, speed = 150, angle = { -math.pi, 0 }, gravity = 300, life = 0.4 })
+end
+
 local function unlocked(it)
 	return Cosmetics.isUnlocked(it, profile.stats, profile.gifts)
 end
@@ -195,6 +240,7 @@ local function screen(name, dim)
 	screens[name] = shade
 	local content = frame(shade, EDGE, 300, W, H)
 	content.BackgroundTransparency = 1
+	content.Name = "Content"
 	return content
 end
 
@@ -206,13 +252,22 @@ local function releaseAll()
 end
 
 local function setState(nextState)
+	local changed = state ~= nextState
 	state = nextState
 	for name, s in screens do
 		s.Visible = name == nextState
+		local content = s:FindFirstChild("Content")
+		if changed and s.Visible and content then -- slide the menu up into place
+			content.Position = UDim2.fromOffset(EDGE, 322)
+			TweenService:Create(content, TweenInfo.new(0.22, Enum.EasingStyle.Quad), { Position = UDim2.fromOffset(EDGE, 300) }):Play()
+		end
 	end
 	local playing = nextState == "play" or nextState == "dying" or nextState == "pause"
-	timerLabel.Visible = playing or nextState == "watch"
-	bestLabel.Visible = playing
+	if nextState == "menu" then
+		Tutorial.stop()
+	end
+	timerLabel.Visible = (playing and not Tutorial.active) or nextState == "watch"
+	bestLabel.Visible = playing and not Tutorial.active
 	pauseButton.Visible = nextState == "play"
 	liveLabel.Visible = nextState == "watch"
 	if nextState ~= "play" then
@@ -359,12 +414,14 @@ end
 local startRun, finish
 
 startRun = function()
+	Tutorial.stop()
 	tainted = false
 	SIZE, HALF = BASE_SIZE, BASE_SIZE / 2
 	time_, spawnIn, shake, jumps, close = 0, 0.5, 0, 0, 0
 	table.clear(lasers)
 	table.clear(trail)
 	clearParticles()
+	shockAge, popupLeft = 1, 0
 	releaseAll()
 	body = {
 		x = W / 2, y = GROUND.y - HALF, vx = 0, vy = 0, grounded = true, coyote = 0, buffer = 0, squash = 0,
@@ -385,12 +442,10 @@ local function die()
 	body.dead = true
 	deathTimer = 0.9
 	shake = 14
-	for _ = 1, 40 do
-		local a, s = rand(0, math.pi * 2), rand(80, 400)
-		local color = profile.color == "rainbow" and Color3.new(1, 1, 1) or Art.fill(profile.color, clock)
-		local piece = frame(particleLayer, body.x - 3, body.y - 3, 6, 6, color)
-		table.insert(particles, { frame = piece, x = body.x, y = body.y, vx = math.cos(a) * s, vy = math.sin(a) * s - 150, life = rand(0.4, 1) })
-	end
+	local color = profile.color == "rainbow" and Color3.new(1, 1, 1) or Art.fill(profile.color, clock)
+	emit(body.x, body.y, 40, { color = color, size = 8, speed = 400, lift = 150, life = 1 })
+	emit(body.x, body.y, 14, { color = Color3.new(1, 1, 1), size = 5, speed = 520, gravity = 100, life = 0.45 })
+	Sounds.play("die")
 	setState("dying")
 end
 
@@ -417,16 +472,19 @@ local function update(dt)
 		local p = particles[i]
 		p.x += p.vx * dt
 		p.y += p.vy * dt
-		p.vy += 900 * dt
+		p.vy += p.gravity * dt
 		p.life -= dt
 		if p.life <= 0 then
 			p.frame:Destroy()
 			table.remove(particles, i)
 		else
-			p.frame.Position = UDim2.fromOffset(p.x - 3, p.y - 3)
+			p.frame.Position = UDim2.fromOffset(p.x - p.size / 2, p.y - p.size / 2)
+			p.frame.BackgroundTransparency = 1 - math.min(1, p.life / 0.25)
 		end
 	end
 
+	shockAge += dt
+	popupLeft -= dt
 	if state == "dying" then
 		deathTimer -= dt
 		for _, l in lasers do
@@ -474,6 +532,9 @@ local function update(dt)
 		body.grounded = false
 		body.squash = -0.2
 		jumps += 1
+		Sounds.play("jump", rand(0.95, 1.08))
+		Tutorial.event("jump")
+		dust(body.x, body.y + HALF, 6)
 	end
 	local g = ((body.vy < 0 and not keys.jump) and GRAVITY * 2.2 or GRAVITY) * (has("lowgrav") and 0.45 or 1)
 	body.vy = math.min(body.vy + g * dt, 1100)
@@ -497,11 +558,24 @@ local function update(dt)
 			body.grounded = true
 			if not wasGrounded then
 				body.squash = body.slam and 0.35 or 0.22
+				dust(body.x, p.y, body.slam and 20 or 7)
+				if body.slam then
+					newShockwave(body.x, p.y)
+					Sounds.play("thud")
+				else
+					Sounds.play("land", rand(0.9, 1.1))
+				end
 			end
 			body.slam = false
 		end
 	end
 	body.squash *= 0.001 ^ dt
+	if move ~= 0 then
+		Tutorial.event("move")
+	end
+	if body.dashing > 0 or body.slam then
+		emit(body.x + rand(-HALF, HALF), body.y + rand(-HALF, HALF), 1, { color = hex("#bfefff"), size = 6, speed = 40, gravity = 0, life = 0.25 })
+	end
 
 	table.insert(trail, { body.x, body.y })
 	if #trail > 30 then
@@ -509,7 +583,17 @@ local function update(dt)
 	end
 
 	spawnIn -= dt * laserRate
-	if has("nolasers") then
+	local practice = Tutorial.update(dt)
+	if practice then
+		table.insert(lasers, {
+			x = math.round(body.x), y = math.round(body.y), a = practice.kind == "h" and 0 or math.pi / 2,
+			age = 0, warn = practice.warn, closest = math.huge, scored = false,
+		})
+		Sounds.play("warn")
+	end
+	if Tutorial.active then
+		spawnIn = 1
+	elseif has("nolasers") then
 		table.clear(lasers)
 	elseif spawnIn <= 0 then
 		spawnLaser()
@@ -524,11 +608,21 @@ local function update(dt)
 			spawnLaser()
 		end
 		spawnIn = math.max(0.3, 0.9 * math.exp(-time_ / 40))
+		Sounds.play("warn", rand(0.95, 1.05))
 	end
 	for _, l in lasers do
 		l.age += dt * laserRate
 		if l.age < l.warn or l.fake then
 			continue
+		end
+		if not l.fired then
+			l.fired = true
+			Sounds.play("fire", rand(0.9, 1.1))
+			local dx, dy = math.cos(l.a), math.sin(l.a)
+			for _ = 1, 5 do
+				local along = rand(-420, 420)
+				emit(l.x + dx * along, l.y + dy * along, 2, { color = hex("#ff8a9a"), size = 5, speed = 220, gravity = 500, life = 0.35 })
+			end
 		end
 		if l.age < l.warn + STRIKE then
 			if body.safe > 0 then
@@ -536,13 +630,24 @@ local function update(dt)
 				if not l.dodged and clearance(l) < 0 then
 					l.dodged = true
 					body.cooldown, body.flash = 0, FLASH_TIME
+					body.chain = (time_ - (body.chainAt or -10) < 2) and body.chain + 1 or 1
+					body.chainAt = time_
+					popup.Text = body.chain > 1 and `PERFECT x{body.chain}` or "PERFECT!"
+					popupLeft = 0.8
+					Sounds.play("perfect", 1 + math.min(body.chain - 1, 6) * 0.12)
+					Tutorial.event("perfect")
 				end
 				continue
 			end
 			local gap = clearance(l)
 			if gap < 0 then
-				die()
-				return
+				if not Tutorial.active then
+					die()
+					return
+				elseif not l.scored then
+					l.scored = true
+					Tutorial.event("hit")
+				end
 			end
 			l.closest = math.min(l.closest, gap)
 		elseif not l.scored then
@@ -550,6 +655,7 @@ local function update(dt)
 			if l.closest < 20 then
 				close += 1
 			end
+			Tutorial.event("dodge")
 		end
 	end
 	for i = #lasers, 1, -1 do
@@ -562,7 +668,12 @@ end
 
 ---------- menus ----------
 local menuPicture, lockerPicture
-local tellBox, adminButton
+local tellBox, adminButton, soundButton
+
+local function toggleSound()
+	Sounds.muted = not Sounds.muted
+	soundButton.Text = Sounds.muted and "Sound: Off (M)" or "Sound: On (M)"
+end
 
 local function preview(c, w, h, size)
 	c:begin()
@@ -587,7 +698,10 @@ local function primary(b)
 end
 
 local menu = screen("menu", 0.18)
-label(menu, 'SKILL BASED <font color="#4d8dff">SURVIVAL</font>', 0, 66, W, 60, 46).RichText = true
+local title = label(menu, 'SKILL BASED <font color="#5fa0ff">SURVIVAL</font>', 0, 62, W, 64, 52)
+title.RichText = true
+title.Font = Enum.Font.GothamBlack
+make("UIStroke", { Color = hex("#06103a"), Thickness = 3 }, title)
 label(menu, "Dodge the lasers. Jump between platforms. Last as long as you can.", 0, 126, W, 24, 15, UI.muted)
 menuPicture = picture(menu, W / 2 - 64, 158, 128, 128)
 label(menu, player.DisplayName, 0, 284, W, 24, 18)
@@ -605,6 +719,18 @@ adminButton = button(menu, "Admin Panel", 404, 440, 152, 42, function()
 	setState("admin")
 	renderAdmin()
 end)
+function Tutorial.play()
+	startRun()
+	Tutorial.start()
+	timerLabel.Visible, bestLabel.Visible = false, false
+end
+Tutorial.init(stage, function()
+	profile.tutorial = true
+	remotes.TutorialDone:FireServer()
+	setState("menu")
+end)
+button(menu, "How to Play", 20, 20, 150, 38, Tutorial.play, 14)
+soundButton = button(menu, "Sound: On (M)", 790, 20, 150, 38, toggleSound, 14)
 tellBox = UI.input(menu, "Private message to the admin (press Enter)", 300, 494, 360, 38)
 tellBox.FocusLost:Connect(function(enter)
 	if enter and tellBox.Text ~= "" then
@@ -738,26 +864,43 @@ end
 
 -- leaderboard
 local board = screen("board", 0.03)
-label(board, "TOP 20", 30, 20, 200, 40, 32)
+label(board, "LEADERBOARD", 30, 20, 300, 40, 32)
 backButton(board)
-local boardNote = label(board, "", 0, 66, W, 20, 14, UI.muted)
-local list = UI.scroll(board, 160, 96, 652, 484)
+local boardNote = label(board, "", 0, 114, W, 20, 14, UI.muted)
+local list = UI.scroll(board, 160, 140, 652, 444)
+local boardKind, boardRequest = "all", 0
+local boardTabs = {}
 
-openBoard = function()
-	returnTo = state
-	setState("board")
+local function showBoard()
+	for kind, b in boardTabs do
+		b.BackgroundColor3 = kind == boardKind and UI.primary or UI.buttonColor
+	end
+	boardRequest += 1
+	local request = boardRequest
 	list:ClearAllChildren()
+	list.CanvasPosition = Vector2.zero
 	boardNote.Text = "Loading..."
-	local rows = remotes.GetBoard:InvokeServer()
-	list:ClearAllChildren()
-	boardNote.Text = #rows > 0 and "Global best survival times" or "No times yet: go set one!"
+	local rows, resetsIn = remotes.GetBoard:InvokeServer(boardKind)
+	if request ~= boardRequest then -- another tab was picked while this one loaded
+		return
+	end
+	if boardKind == "week" then
+		boardNote.Text = string.format("This week's best  •  resets in %dd %dh", resetsIn // 86400, resetsIn % 86400 // 3600)
+	elseif boardKind == "friends" then
+		boardNote.Text = "You and your Roblox friends, all time"
+	else
+		boardNote.Text = "Global best survival times"
+	end
+	if #rows == 0 then
+		boardNote.Text ..= "  •  no times yet: go set one!"
+	end
 	for i, row in rows do
 		local mine = row.userId == player.UserId
-		local line = frame(list, 2, (i - 1) * 58, 636, 54, mine and rgb(19, 34, 86) or nil, 5)
+		local line = frame(list, 2, (i - 1) * 58, 636, 54, mine and rgb(32, 58, 140) or rgb(12, 22, 60), 5)
 		corner(line, 10)
-		make("UIStroke", { Color = mine and hex("#4d8dff") or hex("#1c2c63") }, line)
 		local placeColor = ({ rgb(255, 212, 94), rgb(213, 222, 238), rgb(224, 150, 90) })[i] or UI.text
-		label(line, "#" .. i, 6, 0, 50, 54, 17, placeColor)
+		make("UIStroke", { Color = i <= 3 and placeColor or mine and hex("#6fa8ff") or hex("#24386f") }, line)
+		label(line, "#" .. i, 6, 0, 50, 54, 18, placeColor)
 		local face = picture(line, 66, 2, 48, 50)
 		face:begin()
 		Art.drawAvatar(face, 24, 33, 24, mine and loadout() or row, { t = 1 })
@@ -766,6 +909,19 @@ openBoard = function()
 		label(line, name, 130, 0, 370, 54, 17).TextXAlignment = Enum.TextXAlignment.Left
 		label(line, string.format("%.2fs", row.best), 510, 0, 110, 54, 17)
 	end
+end
+
+for i, entry in { { "all", "All time" }, { "week", "This week" }, { "friends", "Friends" } } do
+	boardTabs[entry[1]] = button(board, entry[2], 209 + (i - 1) * 184, 68, 174, 40, function()
+		boardKind = entry[1]
+		showBoard()
+	end)
+end
+
+openBoard = function()
+	returnTo = state
+	setState("board")
+	showBoard()
 end
 
 -- admin
@@ -809,6 +965,9 @@ finish = function()
 	unlockNote.Text = ""
 	table.clear(lasers)
 	setState("over")
+	if newBest and not tainted then
+		Sounds.fanfare()
+	end
 
 	local ok, updated, rank = pcall(function()
 		return remotes.EndRun:InvokeServer(seconds, jumps, close)
@@ -885,7 +1044,7 @@ remotes.Effects.OnClientEvent:Connect(function(incoming)
 			effects[e.kind] = os.clock() + e.left
 		elseif not seenEnds[e.id] then
 			seenEnds[e.id] = true
-			if state == "play" then
+			if state == "play" and not Tutorial.active then
 				tainted = true
 				die()
 			end
@@ -1004,7 +1163,7 @@ local function draw()
 	stage.Rotation = (has("upsidedown") and state == "play") and 180 or 0
 
 	for _, s in stars do
-		s.dot.BackgroundTransparency = 0.75 - 0.25 * math.sin(clock * 1.5 + s.phase)
+		s.dot.BackgroundTransparency = 0.45 - 0.35 * math.sin(clock * 1.5 + s.phase)
 	end
 	disco.Visible = has("disco")
 	disco.BackgroundColor3 = Color3.fromHSV((clock * 240 / 360) % 1, 0.8, 1)
@@ -1025,6 +1184,33 @@ local function draw()
 	end
 	if not (alive and body.slamCooldown > 0) then
 		barFrames.slam.back.Visible, barFrames.slam.fill.Visible = false, false
+	end
+	shadow.Visible = alive
+	if alive then -- on whatever is under the square
+		local floor = GROUND.y
+		for _, p in PLATFORMS do
+			if body.x + HALF > p.x and body.x - HALF < p.x + p.w and p.y >= body.y + HALF - 2 then
+				floor = math.min(floor, p.y)
+			end
+		end
+		local near = math.clamp(1 - (floor - body.y - HALF) / 300, 0.25, 1)
+		shadow.Position = UDim2.fromOffset(body.x, floor + 3)
+		shadow.Size = UDim2.fromOffset(SIZE * 1.3 * near, 7 * near)
+		shadow.BackgroundTransparency = 1 - 0.5 * near
+	end
+	if shockwave and shockAge >= 0.3 then
+		shockwave:Destroy()
+		shockwave = nil
+	elseif shockwave then
+		local k = shockAge / 0.3
+		shockwave.Size = UDim2.fromOffset(30 + 190 * k, 8 + 26 * k)
+		shockStroke.Transparency = k
+	end
+	if alive and popupLeft > 0 then
+		popup.Position = UDim2.fromOffset(body.x, body.y - HALF - 14 - (0.8 - popupLeft) * 30)
+		popup.Visible = true
+	else
+		popup.Visible = false
 	end
 	front:begin()
 	drawWorld(front)
@@ -1075,6 +1261,8 @@ local function dash()
 	body.dashing, body.safe, body.cooldown, body.squash = DASH_TIME, DASH_SAFE, DASH_COOLDOWN, 0.25
 	body.slam = false
 	addBar("dash")
+	Sounds.play("dash", rand(0.95, 1.05))
+	Tutorial.event("dash")
 end
 
 local function press(k)
@@ -1090,6 +1278,8 @@ local function press(k)
 		if body.slam then
 			body.slamCooldown = SLAM_COOLDOWN
 			addBar("slam")
+			Sounds.play("slam")
+			Tutorial.event("slam")
 		end
 	end
 	keys[k] = true
@@ -1103,11 +1293,16 @@ local keyMap = {
 }
 
 UserInputService.InputBegan:Connect(function(input, processed)
+	if not loading.done then
+		return
+	end
 	if UserInputService:GetFocusedTextBox() then
 		return
 	end
 	local k = keyMap[input.KeyCode]
-	if input.KeyCode == Enum.KeyCode.P then
+	if input.KeyCode == Enum.KeyCode.M then
+		toggleSound()
+	elseif input.KeyCode == Enum.KeyCode.P then
 		if state == "play" then
 			setState("pause")
 		elseif state == "pause" then
@@ -1183,3 +1378,14 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 	draw()
 end)
+
+-- the game is built and drawing behind the loading screen; fetch the rest before showing it
+for i, kind in { "all", "week", "friends" } do
+	loading:step(0.65 + i * 0.08, "Loading leaderboards")
+	pcall(remotes.GetBoard.InvokeServer, remotes.GetBoard, kind)
+end
+loading:assets({ gui }, 0.9, 0.98, "Loading graphics")
+loading:finish()
+if not profile.tutorial and profile.stats.runs == 0 then
+	Tutorial.play()
+end

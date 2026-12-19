@@ -1,19 +1,21 @@
 -- The loading screen: a spinning square that tries on a new look, above a filling bar.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ContentProvider = game:GetService("ContentProvider")
 
 local Cosmetics = require(ReplicatedStorage.Shared.Cosmetics)
 local Canvas = require(ReplicatedStorage.Shared.Canvas)
 local Art = require(ReplicatedStorage.Shared.Art)
 local UI = require(script.Parent.UI)
 
-local DURATION = 6 -- seconds the bar takes to fill
-local SWAP = 1.5 -- seconds between looks
+local SWAP = 1 -- seconds between looks
+local HOLD = 0.6 -- seconds the full bar stays on screen
 
 local rgb = Color3.fromRGB
 local make, corner, frame = UI.make, UI.corner, UI.frame
 
 local Loading = {}
+Loading.__index = Loading
 
 local function pick(kind, previous)
 	local items = Cosmetics.sets[kind]
@@ -24,8 +26,9 @@ local function pick(kind, previous)
 	return id
 end
 
--- Shows the screen until the bar is full and `fetch` has returned, then returns its result.
-function Loading.run(parent, fetch)
+-- Puts the screen up and keeps it animating. The bar only moves when something has actually loaded.
+function Loading.start(parent)
+	local self = setmetatable({ target = 0, shown = 0, done = false }, Loading)
 	local gui = make("ScreenGui", {
 		Name = "Loading", IgnoreGuiInset = true, ResetOnSpawn = false, DisplayOrder = 10,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -49,17 +52,13 @@ function Loading.run(parent, fetch)
 	make("UIStroke", { Color = rgb(47, 123, 255), Thickness = 2 }, track)
 	local fill = frame(track, 0, 0, 0, 30, rgb(125, 211, 252))
 	corner(fill, 15)
-	UI.label(stage, "LOADING...", 0, 466, 960, 30, 20)
-
-	local result
-	task.spawn(function()
-		result = fetch()
-	end)
+	local text = UI.label(stage, "LOADING... 0%", 0, 466, 960, 30, 20)
 
 	local look = { color = "blue", hat = "none", trail = "none" }
 	local elapsed, nextSwap = 0, SWAP
-	while elapsed < DURATION or result == nil do
-		elapsed += RunService.RenderStepped:Wait()
+	self.gui, self.text, self.label = gui, text, ""
+	self.connection = RunService.RenderStepped:Connect(function(dt)
+		elapsed += dt
 		if elapsed >= nextSwap then
 			nextSwap += SWAP
 			look.color = pick("color", look.color)
@@ -73,14 +72,40 @@ function Loading.run(parent, fetch)
 		square:finish()
 		holder.Rotation = (elapsed * 180) % 360
 
-		-- if the server is slow, wait just short of full
-		local done = math.min(elapsed / DURATION, result == nil and 0.95 or 1)
-		fill.Size = UDim2.fromOffset(500 * done, 30)
-		fill.Visible = done > 0.03
-	end
+		-- glide to the real progress
+		self.shown = math.min(self.target, self.shown + dt * 1.2)
+		fill.Size = UDim2.fromOffset(500 * self.shown, 30)
+		fill.Visible = self.shown > 0.03
+		text.Text = self.shown >= 1 and "READY!" or `{string.upper(self.label)}... {math.floor(self.shown * 100)}%`
+	end)
+	return self
+end
 
-	gui:Destroy()
-	return result
+-- call just before doing a piece of work; `fraction` is how much is finished so far
+function Loading:step(fraction, label)
+	self.target, self.label = fraction, label
+	RunService.RenderStepped:Wait()
+end
+
+-- downloads each asset, moving the bar from `from` to `to`
+function Loading:assets(list, from, to, label)
+	for i, item in list do
+		self:step(from + (to - from) * (i - 1) / #list, label)
+		pcall(ContentProvider.PreloadAsync, ContentProvider, { item })
+	end
+	self:step(to, label)
+end
+
+-- fills the bar, leaves it up long enough to see, then removes the screen
+function Loading:finish()
+	self.target = 1
+	while self.shown < 1 do
+		RunService.RenderStepped:Wait()
+	end
+	task.wait(HOLD)
+	self.connection:Disconnect()
+	self.gui:Destroy()
+	self.done = true
 end
 
 return Loading

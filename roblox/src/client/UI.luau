@@ -1,11 +1,13 @@
 -- Shared building blocks for menus.
+local TweenService = game:GetService("TweenService")
+local Sounds = require(script.Parent.Sounds)
 local rgb = Color3.fromRGB
 
 local UI = {}
 UI.text = rgb(219, 230, 255)
 UI.muted = rgb(180, 198, 245)
-UI.buttonColor = rgb(16, 27, 66)
-UI.primary = rgb(31, 85, 214)
+UI.buttonColor = rgb(24, 42, 100)
+UI.primary = rgb(52, 120, 255)
 
 function UI.make(class, props, parent)
 	local object = Instance.new(class)
@@ -44,9 +46,25 @@ function UI.button(parent, text, x, y, w, h, onClick, size)
 	}, parent)
 	UI.corner(b, 10)
 	UI.make("UIStroke", { Color = rgb(58, 92, 190), ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
-	if onClick then
-		b.Activated:Connect(onClick)
+	UI.make("UIGradient", {
+		Rotation = 90, Color = ColorSequence.new(Color3.new(1, 1, 1), rgb(165, 170, 190)),
+	}, b)
+	local grow = UI.make("UIScale", {}, b)
+	local function size_to(value)
+		TweenService:Create(grow, TweenInfo.new(0.12, Enum.EasingStyle.Quad), { Scale = value }):Play()
 	end
+	b.MouseEnter:Connect(function()
+		size_to(1.05)
+	end)
+	b.MouseLeave:Connect(function()
+		size_to(1)
+	end)
+	b.Activated:Connect(function()
+		Sounds.play("click")
+		if onClick then
+			onClick()
+		end
+	end)
 	return b
 end
 
