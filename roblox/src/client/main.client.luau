@@ -31,6 +31,7 @@ local SIZE, HALF = BASE_SIZE, BASE_SIZE / 2
 local GRAVITY, JUMP, SPEED = 2000, 760, 300
 local DASH_SPEED, DASH_TIME, DASH_COOLDOWN, DASH_SAFE = 1000, 0.14, 0.8, 0.25
 local BEAM, STRIKE = 34, 0.22
+local SLAM_SPEED, SLAM_COOLDOWN, FLASH_TIME = 1600, 1.2, 0.25
 local PLATFORMS = {
 	{ x = 45, y = 420, w = 230 },
 	{ x = 385, y = 300, w = 190 },
@@ -323,7 +324,7 @@ startRun = function()
 	releaseAll()
 	body = {
 		x = W / 2, y = GROUND.y - HALF, vx = 0, vy = 0, grounded = true, coyote = 0, buffer = 0, squash = 0,
-		dead = false, facing = 1, dashing = 0, safe = 0, cooldown = 0,
+		dead = false, facing = 1, dashing = 0, safe = 0, cooldown = 0, slam = false, flash = 0, slamCooldown = 0, bars = {},
 	}
 	for code, k in { [Enum.KeyCode.A] = "left", [Enum.KeyCode.D] = "right", [Enum.KeyCode.Left] = "left", [Enum.KeyCode.Right] = "right" } do
 		if UserInputService:IsKeyDown(code) then
@@ -413,6 +414,8 @@ local function update(dt)
 	end
 	body.cooldown -= dt
 	body.safe -= dt
+	body.flash -= dt
+	body.slamCooldown -= dt
 	body.vx = body.dashing > 0 and body.facing * DASH_SPEED or steer * SPEED * (has("halfspeed") and 0.5 or 1)
 	body.buffer -= dt
 	body.coyote = body.grounded and 0.09 or body.coyote - dt
@@ -425,6 +428,9 @@ local function update(dt)
 	end
 	local g = ((body.vy < 0 and not keys.jump) and GRAVITY * 2.2 or GRAVITY) * (has("lowgrav") and 0.45 or 1)
 	body.vy = math.min(body.vy + g * dt, 1100)
+	if body.slam then
+		body.vy = SLAM_SPEED
+	end
 	if body.dashing > 0 then
 		body.dashing -= dt
 		body.vy = 0
@@ -441,8 +447,9 @@ local function update(dt)
 			body.vy = 0
 			body.grounded = true
 			if not wasGrounded then
-				body.squash = 0.22
+				body.squash = body.slam and 0.35 or 0.22
 			end
+			body.slam = false
 		end
 	end
 	body.squash *= 0.001 ^ dt
@@ -476,6 +483,11 @@ local function update(dt)
 		end
 		if l.age < l.warn + STRIKE then
 			if body.safe > 0 then
+				-- perfect dash: going through a firing beam recharges the dash
+				if not l.dodged and clearance(l) < 0 then
+					l.dodged = true
+					body.cooldown, body.flash = 0, FLASH_TIME
+				end
 				continue
 			end
 			local gap = clearance(l)
@@ -552,7 +564,7 @@ tellBox.FocusLost:Connect(function(enter)
 		tellBox.PlaceholderText = "Sent!"
 	end
 end)
-label(menu, "Move: A / D or arrows  •  Jump: W or Space  •  Dash: Shift or left click  •  Pause: P", 0, 548, W, 24, 14, UI.muted)
+label(menu, "Move: A / D or arrows  •  Jump: W or Space  •  Slam: S or down  •  Dash: Shift or left click  •  Pause: P", 0, 548, W, 24, 14, UI.muted)
 
 local over = screen("over", 0.18)
 label(over, "ZAPPED", 0, 108, W, 50, 36, rgb(255, 68, 89))
@@ -885,9 +897,24 @@ local function drawWorld(c, top)
 		end
 		Art.drawAvatar(c, body.x, body.y + HALF * (1 - face.sy), SIZE, profile, face)
 		c.alpha = 1
-		if body.cooldown > 0 then
-			c:rect(body.x - HALF, body.y + HALF + 7, SIZE, 4, rgb(0, 0, 30), 0.6)
-			c:rect(body.x - HALF, body.y + HALF + 7, SIZE * (1 - body.cooldown / DASH_COOLDOWN), 4, hex("#8ff0ff"))
+		if body.flash > 0 then
+			local k = body.flash / FLASH_TIME
+			local r = SIZE * (1.7 - 0.8 * k)
+			c:rect(body.x - HALF, body.y - HALF, SIZE, SIZE, Color3.new(1, 1, 1), 0.8 * k, SIZE * 0.16)
+			c:outline(body.x - r, body.y - r, r * 2, r * 2, r, Color3.new(1, 1, 1), 4, k)
+		end
+		-- cooldown bars: the newest goes underneath, and they move up as the ones above finish
+		local barY = body.y + HALF + 7
+		for _, name in body.bars do
+			local left, total, color = body.cooldown, DASH_COOLDOWN, hex("#8ff0ff")
+			if name == "slam" then
+				left, total, color = body.slamCooldown, SLAM_COOLDOWN, hex("#ffd83d")
+			end
+			if left > 0 then
+				c:rect(body.x - HALF, barY, SIZE, 4, rgb(0, 0, 30), 0.6)
+				c:rect(body.x - HALF, barY, SIZE * (1 - left / total), 4, color)
+				barY += 7
+			end
 		end
 	end
 	if has("blackout") then
@@ -959,20 +986,41 @@ local function draw()
 end
 
 ---------- input ----------
+local function addBar(name)
+	local index = table.find(body.bars, name)
+	if index then
+		table.remove(body.bars, index)
+	end
+	table.insert(body.bars, name)
+end
+
 local function dash()
 	if state ~= "play" or body.cooldown > 0 or has("nodash") then
 		return
 	end
 	local move = (keys.right and 1 or 0) - (keys.left and 1 or 0)
 	if move ~= 0 then
-		body.facing = move
+		body.facing = has("flip") and -move or move -- dash the way you're actually moving
 	end
 	body.dashing, body.safe, body.cooldown, body.squash = DASH_TIME, DASH_SAFE, DASH_COOLDOWN, 0.25
+	body.slam = false
+	addBar("dash")
 end
 
 local function press(k)
 	if k == "jump" and not keys.jump then
 		body.buffer = 0.12
+	elseif k == "slam" and state == "play" and body.slamCooldown <= 0 then
+		if not body.grounded then
+			body.slam = true
+		elseif body.y + HALF < GROUND.y - 1 then -- standing on a platform: drop through it
+			body.y += 2 -- just below its top, so it no longer catches you
+			body.grounded, body.coyote, body.slam = false, 0, true
+		end
+		if body.slam then
+			body.slamCooldown = SLAM_COOLDOWN
+			addBar("slam")
+		end
 	end
 	keys[k] = true
 end
@@ -980,6 +1028,7 @@ end
 local keyMap = {
 	[Enum.KeyCode.A] = "left", [Enum.KeyCode.Left] = "left",
 	[Enum.KeyCode.D] = "right", [Enum.KeyCode.Right] = "right",
+	[Enum.KeyCode.S] = "slam", [Enum.KeyCode.Down] = "slam",
 	[Enum.KeyCode.W] = "jump", [Enum.KeyCode.Up] = "jump", [Enum.KeyCode.Space] = "jump",
 }
 
@@ -1020,7 +1069,7 @@ UserInputService.WindowFocusReleased:Connect(function()
 end)
 
 if UserInputService.TouchEnabled then
-	for _, spec in { { "left", "<", 20 }, { "right", ">", 130 }, { "dash", ">>", 730 }, { "jump", "^", 840 } } do
+	for _, spec in { { "left", "<", 20 }, { "right", ">", 130 }, { "slam", "v", 620 }, { "dash", ">>", 730 }, { "jump", "^", 840 } } do
 		local k = spec[1]
 		local b = button(stage, spec[2], spec[3], 505, 100, 80, nil, 28)
 		b.BackgroundTransparency = 0.4
