@@ -48,12 +48,12 @@
     try {
       rank = await Board.save({ ...profile, best: profile.stats.best });
     } catch (e) {
-      if (e.message !== "name taken") throw e;
-      // someone else got this name first: take a free one so the time still counts
+      if (e.message !== "name taken" && e.message !== "name not allowed") throw e;
+      // the name can't be used: take a free one so the time still counts
       profile.name = randomName();
       persist();
       $("nameInput").value = profile.name;
-      $("nameNote").textContent = `Your old name was taken, so you are now ${profile.name}.`;
+      $("nameNote").textContent = `Your old name can't be used, so you are now ${profile.name}.`;
       rank = await Board.save({ ...profile, best: profile.stats.best });
     }
     if (rank != null) {
@@ -587,7 +587,9 @@
     } catch (err) {
       if (request !== nameRequest) return;
       input.value = profile.name;
-      note.textContent = err.message === "name taken" ? `"${name}" is taken. Try another.` : "Could not check that name. Try again.";
+      note.textContent = err.message === "name taken" ? `"${name}" is taken. Try another.`
+        : err.message === "name not allowed" ? "That name isn't allowed. Try another."
+        : "Could not check that name. Try again.";
       return;
     }
     if (request !== nameRequest) return;
