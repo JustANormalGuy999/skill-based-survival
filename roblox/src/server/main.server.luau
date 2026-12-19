@@ -4,6 +4,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DataStoreService = game:GetService("DataStoreService")
 local MessagingService = game:GetService("MessagingService")
 local TextService = game:GetService("TextService")
+local MemoryStoreService = game:GetService("MemoryStoreService")
 local TextChatService = game:GetService("TextChatService")
 local HttpService = game:GetService("HttpService")
 
@@ -65,6 +66,7 @@ local changedRemote = remote("RemoteEvent", "ProfileChanged")
 local framesRemote = remote("RemoteEvent", "Frames")
 local tellRemote = remote("RemoteEvent", "Tell")
 local tutorialRemote = remote("RemoteEvent", "TutorialDone")
+local chatRemote = remote("RemoteEvent", "ChatLog")
 remotes.Parent = ReplicatedStorage
 
 ---------- profiles ----------
@@ -278,6 +280,48 @@ local function setMuted(player, muted)
 	end
 end
 
+-- one change to a saved profile; safe to apply twice
+local function editProfile(profile, op, value)
+	if op == "mute" then
+		profile.muted = value
+	elseif op == "ban" then
+		profile.banned = value
+	elseif op == "delete_time" then
+		profile.stats.best, profile.weekBest = 0, 0
+	elseif op == "gift" or op == "ungift" then
+		local index = table.find(profile.gifts, value)
+		if index then
+			table.remove(profile.gifts, index)
+		end
+		if op == "gift" then
+			table.insert(profile.gifts, value)
+		else -- take it off if they are wearing it
+			for _, kind in { "color", "hat", "trail" } do
+				if profile[kind] == value then
+					profile[kind] = kind == "color" and "blue" or "none"
+				end
+			end
+		end
+	end
+end
+
+-- if that player is in this server, change what's in memory too
+local function applyToPlayer(userId, op, value)
+	local player = Players:GetPlayerByUserId(userId)
+	if not player then
+		return
+	end
+	editProfile(getProfile(player), op, value)
+	save(userId)
+	if op == "ban" and value then
+		player:Kick("You have been banned from this game.")
+		return
+	elseif op == "mute" then
+		setMuted(player, value)
+	end
+	refresh(player)
+end
+
 -- Runs in every server. Messages come from admins in any server.
 local function apply(message)
 	if message.type == "effect" then
@@ -290,6 +334,14 @@ local function apply(message)
 	elseif message.type == "double" then
 		world.doubleUntil = message.ends
 		pushEffects()
+	elseif message.type == "profile" then
+		applyToPlayer(message.userId, message.op, message.value)
+	elseif message.type == "chat" then
+		for _, player in Players:GetPlayers() do
+			if isAdmin(player) then
+				chatRemote:FireClient(player, message.data)
+			end
+		end
 	elseif message.type == "announce" then
 		announceRemote:FireAllClients(message.data)
 	elseif message.type == "tell" then
@@ -459,37 +511,78 @@ framesRemote.OnServerEvent:Connect(function(player, frame)
 end)
 
 ---------- admin requests ----------
+---------- who is online, across every server ----------
+local ONLINE_FOR = 90 -- seconds an entry lasts unless its server refreshes it
+local onlineMap
+pcall(function()
+	onlineMap = MemoryStoreService:GetSortedMap("online_v1")
+end)
+
+local function describe(player)
+	local profile = getProfile(player)
+	return {
+		userId = player.UserId, name = player.Name, best = profile.stats.best,
+		muted = profile.muted, playing = runs[player.UserId] ~= nil,
+	}
+end
+
+task.spawn(function()
+	while true do
+		for _, player in Players:GetPlayers() do
+			pcall(function()
+				onlineMap:SetAsync(tostring(player.UserId), describe(player), ONLINE_FOR)
+			end)
+		end
+		task.wait(30)
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	pcall(function()
+		onlineMap:RemoveAsync(tostring(player.UserId))
+	end)
+end)
+
 playersRemote.OnServerInvoke = function(admin)
 	if not isAdmin(admin) then
 		return {}
 	end
-	local list = {}
-	for _, player in Players:GetPlayers() do
-		local profile = getProfile(player)
-		table.insert(list, {
-			userId = player.UserId, name = player.Name, best = profile.stats.best,
-			muted = profile.muted, playing = runs[player.UserId] ~= nil,
-		})
+	local list, here = {}, {}
+	for _, player in Players:GetPlayers() do -- this server, up to the second
+		here[player.UserId] = true
+		local entry = describe(player)
+		entry.here = true
+		table.insert(list, entry)
 	end
+	pcall(function() -- everyone else
+		local after
+		for _ = 1, 5 do
+			local items = onlineMap:GetRangeAsync(Enum.SortDirection.Ascending, 200, after)
+			for _, item in items do
+				if not here[item.value.userId] then
+					table.insert(list, item.value)
+				end
+			end
+			if #items < 200 then
+				break
+			end
+			after = { key = items[#items].key }
+		end
+	end)
 	return list
 end
 
-local function change(userId, edit)
-	local player = Players:GetPlayerByUserId(userId)
-	if player then
-		edit(getProfile(player))
-		save(userId)
-		refresh(player)
-	else
+local function change(userId, op, value)
+	if not Players:GetPlayerByUserId(userId) then -- offline, or in another server
 		pcall(function()
 			profileStore:UpdateAsync(tostring(userId), function(saved)
-				if saved then
-					edit(fillIn(saved))
-				end
+				saved = saved and fillIn(saved) or defaults()
+				editProfile(saved, op, value)
 				return saved
 			end)
 		end)
 	end
+	broadcast({ type = "profile", userId = userId, op = op, value = value })
 end
 
 local function removeTime(userId)
@@ -499,11 +592,13 @@ local function removeTime(userId)
 	pcall(function()
 		weekStore():RemoveAsync(tostring(userId))
 	end)
-	change(userId, function(profile)
-		profile.stats.best = 0
-		profile.weekBest = 0
-	end)
+	change(userId, "delete_time")
 	table.clear(boardCache)
+end
+
+local function usernameOf(userId)
+	local ok, name = pcall(Players.GetNameFromUserIdAsync, Players, userId)
+	return ok and name or nil
 end
 
 adminRemote.OnServerInvoke = function(admin, action, target, value)
@@ -511,10 +606,15 @@ adminRemote.OnServerInvoke = function(admin, action, target, value)
 		return "Not allowed."
 	end
 	local targetId = type(target) == "number" and target or nil
-	local targetPlayer = targetId and Players:GetPlayerByUserId(targetId)
 	local mine = getProfile(admin)
 
-	if action == "effect" and type(value) == "table" then
+	if action == "find" and type(value) == "string" then -- look up anyone by username
+		local ok, userId = pcall(Players.GetUserIdFromNameAsync, Players, value)
+		if not ok then
+			return "No Roblox user has that name."
+		end
+		return "Found.", userId, usernameOf(userId) or value
+	elseif action == "effect" and type(value) == "table" then
 		broadcast({
 			type = "effect", id = HttpService:GenerateGUID(false), kind = tostring(value.kind), target = targetId,
 			ends = os.time() + math.clamp(tonumber(value.seconds) or 30, 1, 3600),
@@ -535,10 +635,6 @@ adminRemote.OnServerInvoke = function(admin, action, target, value)
 		broadcast({ type = "announce", data = {
 			kind = "broadcast", from = admin.DisplayName, text = clean, color = mine.color, hat = mine.hat,
 		} })
-	elseif action == "shoutout" and targetPlayer then
-		broadcast({ type = "announce", data = { kind = "shoutout", from = admin.DisplayName, text = targetPlayer.DisplayName } })
-	elseif action == "delete_time" and targetId then
-		removeTime(targetId)
 	elseif action == "reset_board" then
 		world.epoch += 1
 		saveWorld()
@@ -555,45 +651,58 @@ adminRemote.OnServerInvoke = function(admin, action, target, value)
 		end)
 		table.clear(boardCache)
 		broadcast({ type = "reset", epoch = world.epoch })
-	elseif (action == "mute" or action == "unmute") and targetPlayer and not isAdminId(targetId) then
-		change(targetId, function(profile)
-			profile.muted = action == "mute"
-		end)
-		setMuted(targetPlayer, action == "mute")
-	elseif action == "ban" and targetPlayer and targetPlayer ~= admin and not isAdminId(targetId) then
-		change(targetId, function(profile)
-			profile.banned = true
-		end)
-		removeTime(targetId)
-		targetPlayer:Kick("You have been banned from this game.")
 	elseif action == "unban" and type(value) == "string" then
 		local ok, userId = pcall(Players.GetUserIdFromNameAsync, Players, value)
 		if not ok then
 			return "No Roblox user has that name."
 		end
-		change(userId, function(profile)
-			profile.banned = false
-		end)
-	elseif (action == "gift" or action == "ungift") and targetId and table.find(Cosmetics.gifts, value) then
-		change(targetId, function(profile)
-			local index = table.find(profile.gifts, value)
-			if index then
-				table.remove(profile.gifts, index)
-			end
-			if action == "gift" then
-				table.insert(profile.gifts, value)
-			else -- take it off if they are wearing it
-				for _, kind in { "color", "hat", "trail" } do
-					if profile[kind] == value then
-						profile[kind] = kind == "color" and "blue" or "none"
-					end
-				end
-			end
-		end)
+		change(userId, "ban", false)
+	elseif not targetId then
+		return "Pick a player or type a username first."
+	elseif action == "shoutout" then
+		local name = usernameOf(targetId)
+		if not name then
+			return "Could not find that player's name."
+		end
+		broadcast({ type = "announce", data = { kind = "shoutout", from = admin.DisplayName, text = name } })
+		return "Shoutout sent to everyone."
+	elseif action == "delete_time" then
+		removeTime(targetId)
+	elseif (action == "gift" or action == "ungift") and table.find(Cosmetics.gifts, value) then
+		change(targetId, action, value)
+	elseif isAdminId(targetId) then
+		return "You can't do that to yourself."
+	elseif action == "mute" or action == "unmute" then
+		change(targetId, "mute", action == "mute")
+	elseif action == "ban" then
+		removeTime(targetId)
+		change(targetId, "ban", true)
 	else
-		return "Pick a player first."
+		return "Unknown action."
 	end
 	return "Done."
+end
+
+---------- chat log for the admin ----------
+local lastChat = {}
+
+local function listen(player)
+	player.Chatted:Connect(function(text)
+		local id = player.UserId
+		if os.clock() - (lastChat[id] or 0) < 1 then
+			return
+		end
+		lastChat[id] = os.clock()
+		-- Roblox requires chat to be filtered before anyone else is shown it
+		local clean = filtered(string.sub(text, 1, 200), id)
+		if clean then
+			broadcast({ type = "chat", data = { from = player.Name, text = clean } })
+		end
+	end)
+end
+Players.PlayerAdded:Connect(listen)
+for _, player in Players:GetPlayers() do
+	listen(player)
 end
 
 ---------- joining and leaving ----------

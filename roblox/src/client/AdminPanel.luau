@@ -19,6 +19,18 @@ local DURATIONS = { 10, 30, 60, 300 }
 
 local AdminPanel = {}
 AdminPanel.inbox = {} -- private messages sent to the admin
+AdminPanel.chat = {} -- chat from every server, since you joined
+local onChat
+
+remotes:WaitForChild("ChatLog").OnClientEvent:Connect(function(message)
+	table.insert(AdminPanel.chat, message)
+	if #AdminPanel.chat > 100 then
+		table.remove(AdminPanel.chat, 1)
+	end
+	if onChat then
+		onChat()
+	end
+end)
 
 -- screen: the admin Frame. context: { back, isSharing, setSharing }
 function AdminPanel.build(screen, context)
@@ -26,10 +38,14 @@ function AdminPanel.build(screen, context)
 	UI.button(screen, "Back", 830, 16, 100, 40, context.back)
 	local note = UI.label(screen, "", 30, 108, 660, 22, 14, UI.muted)
 	local body = UI.scroll(screen, 30, 136, 660, 448)
-	local side = UI.scroll(screen, 710, 108, 220, 476)
+	local search = UI.input(screen, "Any username + Enter", 710, 108, 206, 34)
+	search.TextSize = 13
+	local side = UI.scroll(screen, 710, 148, 220, 436)
 	UI.make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, side)
 
 	local target, targetName, tab, duration, players = nil, "Everyone", "troll", 2, {}
+	local found -- someone looked up by name
+	local log
 	local render
 
 	local function act(action, value, who)
@@ -55,8 +71,63 @@ function AdminPanel.build(screen, context)
 			end
 		end
 		choice(0, "Target: Everyone", nil, "Everyone")
+		if found then
+			choice(1, `{found.name} (by name)`, found.userId, found.name)
+		end
+		local filter = string.lower(search.Text)
+		local shown = 0
 		for i, p in players do
-			choice(i, `{p.name}{p.playing and " (playing)" or ""}{p.muted and " (muted)" or ""}`, p.userId, p.name)
+			if shown < 100 and (filter == "" or string.find(string.lower(p.name), filter, 1, true)) then
+				shown += 1
+				choice(i + 1, `{p.name}{p.playing and " (playing)" or ""}{p.muted and " (muted)" or ""}`, p.userId, p.name)
+			end
+		end
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(renderTargets)
+	search.FocusLost:Connect(function(enter)
+		if not enter or search.Text == "" then
+			return
+		end
+		note.Text = "Looking..."
+		local result, userId, name = remotes.Admin:InvokeServer("find", nil, search.Text)
+		if userId then
+			found = { userId = userId, name = name }
+			target, targetName = userId, name
+			search.Text = ""
+			note.Text = `Target: {name}`
+		else
+			note.Text = result
+		end
+		renderTargets()
+	end)
+
+	local function renderLog()
+		if not log or not log.Parent then
+			return
+		end
+		log:ClearAllChildren()
+		local rows = 0
+		local function line(text, color)
+			local label = UI.label(log, text, 0, rows * 36, 640, 34, 13, color)
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			rows += 1
+		end
+		for i = #AdminPanel.inbox, 1, -1 do
+			local m = AdminPanel.inbox[i]
+			line(`PRIVATE  {m.from}: {m.text}`, rgb(255, 212, 94))
+		end
+		for i = #AdminPanel.chat, 1, -1 do
+			local m = AdminPanel.chat[i]
+			line(`{m.from}: {m.text}`)
+		end
+		if rows == 0 then
+			line("Nothing yet. Chat from every server shows up here.", UI.muted)
+		end
+	end
+	onChat = function()
+		if tab == "chat" then
+			renderLog()
 		end
 	end
 
@@ -126,9 +197,14 @@ function AdminPanel.build(screen, context)
 			UI.button(body, "Unban", 432, height + 8, 208, 40, function()
 				act("unban", name.Text)
 			end)
+			UI.label(body, `{#players} online across all servers`, 0, height + 56, 640, 22, 15).TextXAlignment = Enum.TextXAlignment.Left
 			for i, p in players do
-				UI.label(body, string.format("%s  -  best %.2fs  -  %s", p.name, p.best, p.playing and "playing" or "in menu"),
-					0, height + 56 + (i - 1) * 24, 640, 22, 14).TextXAlignment = Enum.TextXAlignment.Left
+				if i > 100 then
+					break
+				end
+				local row = string.format("%s  -  best %.2fs  -  %s  -  %s", p.name, p.best,
+					p.playing and "playing" or "in menu", p.here and "your server" or "another server")
+				UI.label(body, row, 0, height + 56 + i * 24, 640, 22, 14).TextXAlignment = Enum.TextXAlignment.Left
 			end
 		elseif tab == "gifts" then
 			local items = {}
@@ -144,16 +220,13 @@ function AdminPanel.build(screen, context)
 					act("broadcast", box.Text)
 				end
 			end)
-			UI.label(body, "Messages sent to you", 0, 50, 640, 24, 16)
-			for i = #AdminPanel.inbox, 1, -1 do
-				local m = AdminPanel.inbox[i]
-				local line = UI.label(body, `{m.from}: {m.text}`, 0, 80 + (#AdminPanel.inbox - i) * 26, 640, 24, 14, rgb(255, 212, 94))
-				line.TextXAlignment = Enum.TextXAlignment.Left
-			end
+			UI.label(body, "Chat from all servers (newest first)", 0, 48, 640, 22, 15)
+			log = UI.scroll(body, 0, 76, 650, 364)
+			renderLog()
 		end
 	end
 
-	for i, entry in { { "troll", "Trolling" }, { "players", "Players" }, { "gifts", "Gifts" }, { "chat", "Messages" } } do
+	for i, entry in { { "troll", "Trolling" }, { "players", "Players" }, { "gifts", "Gifts" }, { "chat", "Chat" } } do
 		UI.button(screen, entry[2], 30 + (i - 1) * 150, 62, 142, 38, function()
 			tab = entry[1]
 			note.Text = `Target: {targetName}`

@@ -741,6 +741,8 @@ tellBox.FocusLost:Connect(function(enter)
 end)
 label(menu, "Move: A / D or arrows  •  Jump: W or Space  •  Slam: S or down  •  Dash: Shift or left click  •  Pause: P", 0, 548, W, 24, 14, UI.muted)
 
+label(menu, "The game owner can read chat, to keep things friendly.", 0, 574, W, 20, 12, UI.muted)
+
 local over = screen("over", 0.18)
 label(over, "ZAPPED", 0, 108, W, 50, 36, rgb(255, 68, 89))
 local finalTime = label(over, "", 0, 170, W, 70, 64)
