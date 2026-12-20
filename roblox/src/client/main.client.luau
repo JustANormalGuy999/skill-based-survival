@@ -764,9 +764,15 @@ make("UIStroke", { Color = hex("#06103a"), Thickness = 3 }, title)
 label(menu, "Dodge the lasers. Jump between platforms. Last as long as you can.", 0, 126, W, 24, 15, UI.muted)
 menuPicture = picture(menu, W / 2 - 64, 158, 128, 128)
 label(menu, player.DisplayName, 0, 284, W, 24, 18)
-primary(button(menu, "PLAY", 360, 318, 240, 58, function()
-	startRun()
-end))
+-- someone who hasn't finished (or skipped) the tutorial learns the moves before meeting real lasers
+local function play()
+	if not profile.tutorial and profile.stats.runs == 0 then
+		Tutorial.play()
+	else
+		startRun()
+	end
+end
+primary(button(menu, "PLAY", 360, 318, 240, 58, play))
 button(menu, "Locker Room", 322, 388, 152, 42, function()
 	openLocker()
 end)
@@ -1420,7 +1426,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	elseif k and (state == "play" or state == "dying") then
 		press(k)
 	elseif input.KeyCode == Enum.KeyCode.Space and (state == "over" or state == "menu") then
-		startRun()
+		play()
 	elseif input.UserInputType == Enum.UserInputType.MouseButton1 and not processed then
 		dash()
 	end
