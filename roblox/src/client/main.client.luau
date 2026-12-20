@@ -17,6 +17,7 @@ local Scenery = require(script.Parent.Scenery)
 local Tutorial = require(script.Parent.Tutorial)
 local Daily = require(script.Parent.Daily)
 local Bot = require(script.Parent.Bot)
+local Trail = require(script.Parent.Trail)
 local Powerups = require(script.Parent.Powerups)
 local NextUnlock = require(script.Parent.NextUnlock)
 local StreakBadge = require(script.Parent.StreakBadge)
@@ -102,7 +103,7 @@ local function layer(z)
 end
 local warnLayer = layer(4)
 local playLayer = layer(5)
-local trailCanvas = Canvas.new(playLayer, 1)
+local trailDraw = Trail.new(playLayer, 1)
 local cubeHolder = frame(playLayer, 0, 0, 1, 1, nil, 3)
 cubeHolder.BackgroundTransparency = 1
 local cubeCanvas = Canvas.new(cubeHolder)
@@ -123,7 +124,7 @@ local function drawCube(x, y, size, look, face)
 	end
 	Art.drawAvatar(cubeCanvas, 0, 0, size, look, face)
 end
-local playCanvases = { trailCanvas, cubeCanvas }
+local playCanvases = { trailDraw, cubeCanvas }
 
 local function round(f)
 	make("UICorner", { CornerRadius = UDim.new(1, 0) }, f)
@@ -240,7 +241,8 @@ local function dust(x, y, count)
 end
 
 local function unlocked(it)
-	return Cosmetics.isUnlocked(it, profile.stats, profile.gifts)
+	-- the creator gets everything
+	return profile.admin == true or Cosmetics.isUnlocked(it, profile.stats, profile.gifts)
 end
 
 ---------- screens ----------
@@ -737,15 +739,23 @@ local function toggleSound()
 	soundButton.Text = Sounds.muted and "Sound: Off (M)" or "Sound: On (M)"
 end
 
+local previewTrails = {} -- preview canvas -> its trail, which sits behind it
 local function preview(c, w, h, size)
+	local behind = previewTrails[c]
+	if not behind then
+		behind = Trail.new(c.root.Parent, 4)
+		previewTrails[c] = behind
+	end
 	c:begin()
+	behind:begin()
 	local cx = w * (profile.trail == "none" and 0.5 or 0.62)
 	local cy = h * 0.66
 	local points = {}
 	for i = 0, 29 do
 		table.insert(points, { cx - (29 - i) * w * 0.017, cy + math.sin((29 - i) * 0.22) * (29 - i) * 0.25 })
 	end
-	Art.drawTrail(c, points, size, profile, clock)
+	behind:draw(points, size, profile, clock)
+	behind:finish()
 	Art.drawAvatar(c, cx, cy, size, profile, {
 		t = clock, blink = clock % 3.4 < 0.12, lookX = math.sin(clock * 0.9), lookY = math.sin(clock * 0.53) * 0.5,
 	})
@@ -1188,7 +1198,7 @@ local function drawWorld(top)
 		liveLabel.Text = `🔴 LIVE: you are watching {host.name}`
 		if f.inRun then
 			if not f.dead then
-				Art.drawTrail(trailCanvas, watchedTrail, f.size, host, clock)
+				trailDraw:draw(watchedTrail, f.size, host, clock, 8)
 				drawCube(f.x, f.y + (f.size / 2) * (1 - f.face.sy), f.size, host, f.face)
 			end
 		end
@@ -1200,7 +1210,7 @@ local function drawWorld(top)
 
 	timerLabel.Text = string.format("%.2f", time_)
 	if not body.dead then
-		Art.drawTrail(trailCanvas, trail, SIZE, profile, clock)
+		trailDraw:draw(trail, SIZE, profile, clock)
 		local face = faceOptions()
 		if body.safe > 0 then
 			shield.Size = UDim2.fromOffset(SIZE * 1.9, SIZE * 1.9)

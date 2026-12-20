@@ -274,6 +274,9 @@ local function heart(c, hx, hy, s, alpha)
 	c:poly(points, hex("#ff5c93"), alpha)
 end
 
+Art.hsl, Art.heart, Art.star = hsl, heart, star
+
+-- still pictures of trails (the locker cards); moving trails are drawn by the client's Trail module
 -- points are oldest to newest cube centres, each {x, y}
 function Art.drawTrail(c, points, size, loadout, t)
 	local id = loadout.trail

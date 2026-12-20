@@ -400,7 +400,7 @@ equipRemote.OnServerInvoke = function(player, kind, itemId)
 	local profile = getProfile(player)
 	if type(kind) == "string" and Cosmetics.sets[kind] then
 		local it = Cosmetics.find(kind, itemId)
-		if it.id == itemId and Cosmetics.isUnlocked(it, profile.stats, view(player).gifts) then
+		if it.id == itemId and (isAdmin(player) or Cosmetics.isUnlocked(it, profile.stats, view(player).gifts)) then
 			profile[kind] = itemId
 			table.clear(boardCache)
 		end
