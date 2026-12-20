@@ -61,6 +61,36 @@ local function flame(c, x, y, w, h, lean, outer, inner)
 end
 
 local hats = {
+	laurel = function(c, t)
+		for _, side in { -1, 1 } do
+			for i = 0, 5 do
+				local a = PI * (0.08 + i * 0.075)
+				local x, y = side * math.cos(a) * 0.5, -0.4 - math.sin(a) * 0.42
+				c:poly({ { x, y - 0.1 }, { x + side * 0.1, y }, { x, y + 0.1 }, { x - side * 0.05, y } }, i % 2 == 0 and hex("#3fae4a") or hex("#2c8a39"))
+			end
+			c:circle(side * 0.5, -0.4, 0.045, hex("#f5b921"))
+		end
+		c:circle(0, -0.84 + math.sin(t * 4) * 0.01, 0.045, hex("#f5b921"))
+	end,
+	trophy = function(c, t)
+		local gold, dark = hex("#f5b921"), hex("#c98a10")
+		c:circle(-0.2, -0.76, 0.07, dark)
+		c:circle(0.2, -0.76, 0.07, dark)
+		c:poly({ { -0.18, -0.9 }, { 0.18, -0.9 }, { 0.12, -0.68 }, { -0.12, -0.68 } }, gold)
+		c:rect(-0.04, -0.68, 0.08, 0.1, dark, 1, 0.01)
+		c:rect(-0.15, -0.58, 0.3, 0.07, gold, 1, 0.02)
+		c:circle(-0.07, -0.82, 0.03, WHITE)
+		local glint = (math.sin(t * 5) + 1) / 2
+		star(c, 0.2, -0.95, 0.07 * glint, WHITE, glint)
+	end,
+	arena = function(c, t)
+		dome(c, 0, -0.45, 0.43, 0.36, hex("#a7b0c4"))
+		c:rect(-0.45, -0.52, 0.9, 0.09, hex("#4c566e"), 1, 0.02)
+		c:rect(-0.03, -0.48, 0.06, 0.2, hex("#4c566e"), 1, 0.01)
+		local w = math.sin(t * 6) * 0.04
+		c:poly({ { -0.32, -0.72 }, { -0.12, -1.0 + w }, { 0.12, -1.0 - w }, { 0.32, -0.72 } }, hex("#e5383b"))
+		c:poly({ { -0.2, -0.74 }, { 0, -0.92 }, { 0.2, -0.74 } }, hex("#ff7a85"))
+	end,
 	embercrown = function(c, t)
 		for i, x in { -0.3, 0, 0.3 } do
 			local h = (i == 2 and 0.46 or 0.32) + math.sin(t * 9 + i * 2) * 0.05

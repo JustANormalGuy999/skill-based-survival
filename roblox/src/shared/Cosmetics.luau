@@ -31,6 +31,7 @@ Cosmetics.sets = {
 		item("crimson", "Crimson", "challenges", 25, rgb(170, 20, 60)),
 		item("navy", "Deep Sea", "challenges", 50, rgb(16, 110, 130)),
 		item("magenta", "Magenta", "challenges", 100, rgb(235, 40, 210)),
+		item("victory", "Victory Lime", "wins", 5, rgb(190, 235, 50)),
 	},
 	hat = {
 		item("none", "No Hat"),
@@ -57,6 +58,9 @@ Cosmetics.sets = {
 		item("jester", "Jester Hat", "gift", "jester"),
 		item("embercrown", "Ember Crown", "streak", 10),
 		item("flamehalo", "Flaming Halo", "streak", 25),
+		item("laurel", "Victor's Laurel", "wins", 1),
+		item("trophy", "Trophy Hat", "wins", 3),
+		item("arena", "Arena Helmet", "wins", 10),
 		item("vip", "VIP Shades", "gift", "vip"),
 		item("tiara", "Diamond Tiara", "gift", "tiara"),
 	},
@@ -112,6 +116,8 @@ function Cosmetics.describe(it)
 		return `Play {n} days in a row`
 	elseif it.stat == "challenges" then
 		return n == 1 and "Finish a daily challenge" or `Finish {n} daily challenges`
+	elseif it.stat == "wins" then
+		return n == 1 and "Win a Last Cube Standing match" or `Win {n} Last Cube Standing matches`
 	elseif it.stat == "runs" then
 		return n == 1 and "Play your first run" or `Play {n} runs`
 	elseif it.stat == "best" then

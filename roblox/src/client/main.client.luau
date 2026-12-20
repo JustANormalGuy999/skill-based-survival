@@ -21,6 +21,7 @@ local Bot = require(script.Parent.Bot)
 local Trail = require(script.Parent.Trail)
 local Fireballs = require(script.Parent.Fireballs)
 local BlackHole = require(script.Parent.BlackHole)
+local Versus = require(script.Parent.Versus)
 local Powerups = require(script.Parent.Powerups)
 local NextUnlock = require(script.Parent.NextUnlock)
 local StreakBadge = require(script.Parent.StreakBadge)
@@ -208,7 +209,7 @@ local jumps, close = 0, 0
 local keys = { left = false, right = false, jump = false }
 local effects, seenEnds, tainted = {}, {}, false
 local function has(kind)
-	return (effects[kind] or 0) > os.clock()
+	return not (body and body.versus) and (effects[kind] or 0) > os.clock()
 end
 local sharing, shareIn = false, 0
 local watched, watchedTrail, watchedAt, beforeWatch = nil, {}, 0, "menu"
@@ -269,6 +270,9 @@ local function releaseAll()
 end
 
 local function setState(nextState)
+	if nextState == "pause" and body and body.versus then
+		return
+	end
 	local changed = state ~= nextState
 	state = nextState
 	for name, s in screens do
@@ -285,7 +289,7 @@ local function setState(nextState)
 	end
 	timerLabel.Visible = (playing and not Tutorial.active) or nextState == "watch"
 	bestLabel.Visible = playing and not Tutorial.active
-	pauseButton.Visible = nextState == "play"
+	pauseButton.Visible = nextState == "play" and not (body and body.versus)
 	liveLabel.Visible = nextState == "watch"
 	if nextState ~= "play" then
 		releaseAll()
@@ -309,14 +313,24 @@ local function picture(parent, x, y, w, h)
 end
 
 ---------- lasers ----------
+local VERSUS_SPOTS = { { 160, 403 }, { 480, 283 }, { 800, 403 }, { 300, 523 }, { 660, 523 } }
 local function spawnLaser(fake)
-	local roll = random:NextNumber()
+	local rng = body.rng -- in a match, everyone's is seeded the same
+	local roll = rng:NextNumber()
 	local kind = roll < 0.36 and "h" or roll < 0.7 and "v" or "d"
-	local aimed = random:NextNumber() < 0.75
-	local x = aimed and body.x + rand(-30, 30) or rand(110 - pad, 850 + pad)
-	local y = aimed and body.y + rand(-20, 20) or rand(190, 520)
+	local aimed = rng:NextNumber() < 0.75
+	local x, y
+	if body.versus then
+		-- aimed at places people stand, not at any one player
+		local spot = aimed and VERSUS_SPOTS[rng:NextInteger(1, #VERSUS_SPOTS)]
+		x = spot and spot[1] + rng:NextNumber(-60, 60) or rng:NextNumber(110, 850)
+		y = spot and spot[2] + rng:NextNumber(-20, 20) or rng:NextNumber(190, 520)
+	else
+		x = aimed and body.x + rng:NextNumber(-30, 30) or rng:NextNumber(110 - pad, 850 + pad)
+		y = aimed and body.y + rng:NextNumber(-20, 20) or rng:NextNumber(190, 520)
+	end
 	local angle = kind == "h" and 0 or kind == "v" and math.pi / 2
-		or (random:NextNumber() < 0.5 and 1 or -1) * rand(0.6, 0.95)
+		or (rng:NextNumber() < 0.5 and 1 or -1) * rng:NextNumber(0.6, 0.95)
 	table.insert(lasers, {
 		x = math.round(x), y = math.round(y), a = angle, age = 0, warn = time_ >= HARD.at and HARD.warn or math.max(0.4, 0.7 - time_ * 0.005),
 		closest = math.huge, scored = false, fake = fake,
@@ -430,8 +444,13 @@ end
 
 ---------- run ----------
 local startRun, finish
+local versus -- Last Cube Standing
+local versusBefore -- what was unlocked when the match began
 
-startRun = function()
+startRun = function(seed) -- a seed means it is a versus match
+	if seed then
+		mapId = "city"
+	end
 	Tutorial.stop()
 	tainted = false
 	SIZE, HALF = BASE_SIZE, BASE_SIZE / 2
@@ -449,7 +468,12 @@ startRun = function()
 		x = W / 2, y = GROUND.y - HALF, vx = 0, vy = 0, grounded = true, coyote = 0, buffer = 0, squash = 0,
 		dead = false, facing = 1, dashing = 0, safe = 0, cooldown = 0, slam = false, flash = 0, slamCooldown = 0, bars = {},
 		moves = { dashes = 0, slams = 0, perfects = 0 }, -- counted for the daily challenges
+		versus = seed ~= nil, rng = seed and Random.new(seed) or random,
 	}
+	if seed then -- same for everyone: no shields, and a countdown to start together
+		powers.armor, body.countdown = false, 3
+		versus:begin()
+	end
 	for code, k in { [Enum.KeyCode.A] = "left", [Enum.KeyCode.D] = "right", [Enum.KeyCode.Left] = "left", [Enum.KeyCode.Right] = "right" } do
 		if UserInputService:IsKeyDown(code) then
 			keys[k] = true
@@ -458,12 +482,17 @@ startRun = function()
 	world:load(mapId)
 	bestLabel.Text = string.format("Best %.2fs", profile.mapBest[mapId] or 0)
 	timerLabel.Text = "0.00"
-	remotes.StartRun:FireServer(mapId)
+	if not seed then
+		remotes.StartRun:FireServer(mapId)
+	end
 	setState("play")
 end
 
 local function die()
 	body.dead = true
+	if body.versus then
+		versus:died()
+	end
 	deathTimer = 0.9
 	shake = 14
 	local color = profile.color == "rainbow" and Color3.new(1, 1, 1) or Art.fill(profile.color, clock)
@@ -602,11 +631,12 @@ local function update(dt)
 	local prevBottom = body.y + HALF
 	-- the black hole: a slam or dash still beats it
 	local rate = powers:rate()
+	local edge = body.versus and 0 or pad
 	local pullX, pullY, suck, under = BlackHole.tug(blackHole.hole, body.x, body.y, fallSpeed, dt * rate)
 	if suck and not body.slam and body.dashing <= 0 then
 		body.vy = suck
 	end
-	body.x = math.clamp(body.x + (body.vx + pullX * rate) * dt, HALF - pad, W + pad - HALF)
+	body.x = math.clamp(body.x + (body.vx + pullX * rate) * dt, HALF - edge, W + edge - HALF)
 	body.y += (body.vy + (body.grounded and 0 or pullY * rate)) * dt
 	local wasGrounded = body.grounded
 	body.grounded = false
@@ -643,7 +673,7 @@ local function update(dt)
 	end
 
 	if not Tutorial.active and not body.countdown then
-		local got = powers:update(dt, body, HALF, SURFACES)
+		local got = not body.versus and powers:update(dt, body, HALF, SURFACES)
 		if got then
 			popup.Text, popupLeft = got .. "!", 0.8
 		end
@@ -679,7 +709,7 @@ local function update(dt)
 			spawnLaser()
 			spawnIn = HARD.every
 		else
-			if time_ > 8 and random:NextNumber() < math.min(0.5, time_ / 80) then
+			if time_ > 8 and body.rng:NextNumber() < math.min(0.5, time_ / 80) then
 				spawnLaser()
 			end
 			spawnIn = math.max(0.3, 0.9 * math.exp(-time_ / 40))
@@ -1135,6 +1165,11 @@ stopButton.BackgroundColor3 = rgb(179, 18, 47)
 stopButton.ZIndex = 20
 
 finish = function()
+	if body.versus then
+		table.clear(lasers)
+		setState("versus")
+		return
+	end
 	local before = {}
 	for kind, items in Cosmetics.sets do
 		for _, it in items do
@@ -1618,6 +1653,49 @@ local function driveBot(dt)
 	end
 end
 
+versus = Versus.new({
+	stage = stage, width = W, menu = menu, screen = screen, setState = setState,
+	getState = function()
+		return state
+	end,
+	color = function()
+		return profile.color
+	end,
+	start = function(seed)
+		versusBefore = {}
+		for kind, items in Cosmetics.sets do
+			for _, it in items do
+				versusBefore[kind .. it.id] = unlocked(it)
+			end
+		end
+		startRun(seed)
+	end,
+	-- what a win just unlocked (the server's answer arrives a moment later)
+	reward = function()
+		task.wait(1.5)
+		local fresh = {}
+		for kind, items in Cosmetics.sets do
+			for _, it in items do
+				if versusBefore and not versusBefore[kind .. it.id] and unlocked(it) then
+					table.insert(fresh, it.name)
+				end
+			end
+		end
+		versus:addNote(`🏆 Wins: {profile.stats.wins or 0}`)
+		if #fresh > 0 then
+			versus:addNote("Unlocked: " .. table.concat(fresh, ", "))
+			Sounds.fanfare()
+		end
+	end,
+	-- the match is over: the winner is still playing, so stop their run
+	finished = function()
+		if state == "play" then
+			table.clear(lasers)
+			setState("versus")
+		end
+	end,
+})
+
 ---------- loop ----------
 local STEP = 1 / 120
 local acc = 0
@@ -1640,6 +1718,7 @@ RunService.RenderStepped:Connect(function(dt)
 		b.Visible = state == "play"
 	end
 	draw()
+	versus:update(math.min(dt, 0.1), body)
 end)
 
 -- the game is built and drawing behind the loading screen; fetch the rest before showing it

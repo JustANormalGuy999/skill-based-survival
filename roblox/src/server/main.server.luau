@@ -7,6 +7,7 @@ local TextService = game:GetService("TextService")
 local MemoryStoreService = game:GetService("MemoryStoreService")
 local TextChatService = game:GetService("TextChatService")
 local HttpService = game:GetService("HttpService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local Cosmetics = require(ReplicatedStorage.Shared.Cosmetics)
 local Challenges = require(ReplicatedStorage.Shared.Challenges)
@@ -415,6 +416,19 @@ equipRemote.OnServerInvoke = function(player, kind, itemId)
 	end
 	return view(player)
 end
+
+-- Versus.server.luau tells us who won a Last Cube Standing match
+local wonMatch = Instance.new("BindableEvent")
+wonMatch.Name = "VersusWon"
+wonMatch.Parent = ServerStorage
+wonMatch.Event:Connect(function(player)
+	if player.Parent then
+		local stats = getProfile(player).stats
+		stats.wins = (stats.wins or 0) + 1
+		save(player.UserId)
+		refresh(player)
+	end
+end)
 
 tutorialRemote.OnServerEvent:Connect(function(player)
 	getProfile(player).tutorial = true
