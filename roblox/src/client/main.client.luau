@@ -13,11 +13,14 @@ local UI = require(script.Parent.UI)
 local AdminPanel = require(script.Parent.AdminPanel)
 local Loading = require(script.Parent.Loading)
 local Sounds = require(script.Parent.Sounds)
-local Scenery = require(script.Parent.Scenery)
+local World = require(script.Parent.World)
+local Maps = require(ReplicatedStorage.Shared.Maps)
 local Tutorial = require(script.Parent.Tutorial)
 local Daily = require(script.Parent.Daily)
 local Bot = require(script.Parent.Bot)
 local Trail = require(script.Parent.Trail)
+local Fireballs = require(script.Parent.Fireballs)
+local BlackHole = require(script.Parent.BlackHole)
 local Powerups = require(script.Parent.Powerups)
 local NextUnlock = require(script.Parent.NextUnlock)
 local StreakBadge = require(script.Parent.StreakBadge)
@@ -47,13 +50,7 @@ local HARD = { at = 60, every = 0.55, warn = 0.4, level = 10, boost = 0.2, most 
 function HARD.levelAt(seconds)
 	return math.clamp((seconds - HARD.at) // HARD.level, 0, HARD.most)
 end
-local PLATFORMS = {
-	{ x = 45, y = 420, w = 230 },
-	{ x = 385, y = 300, w = 190 },
-	{ x = 685, y = 420, w = 230 },
-}
 local GROUND = { x = -EDGE - 20, y = 540, w = W + EDGE * 2 + 40 }
-local SURFACES = { GROUND, PLATFORMS[1], PLATFORMS[2], PLATFORMS[3] }
 
 task.spawn(function()
 	for _ = 1, 10 do
@@ -85,7 +82,6 @@ local gui = make("ScreenGui", {
 	Name = "Game", IgnoreGuiInset = true, ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, player:WaitForChild("PlayerGui"))
 
-Scenery.backdrop(gui)
 
 local stage = make("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
@@ -93,8 +89,11 @@ local stage = make("Frame", {
 }, gui)
 local scale = make("UIScale", {}, stage)
 
--- the still scenery, then everything that moves
-local stars, disco = Scenery.build(stage, W, H, EDGE, PLATFORMS, GROUND)
+-- the map, then everything that moves
+local world = World.new(gui, stage, W, H, EDGE, GROUND)
+local PLATFORMS, SURFACES = world.platforms, world.surfaces
+local mapId = "city" -- the one picked on the menu
+world:load(mapId)
 
 local function layer(z)
 	local f = frame(stage, 0, 0, W, H, nil, z)
@@ -161,6 +160,8 @@ end
 local barFrames = { dash = newBar(hex("#8ff0ff")), slam = newBar(hex("#ffd83d")) }
 local beamLayer = layer(6)
 local powers = Powerups.new(stage, cubeHolder, W)
+local fireballs = Fireballs.new(layer(6))
+local blackHole = BlackHole.new(layer(4))
 local front = Canvas.new(stage, 7)
 local particleLayer = layer(7)
 local shockwave, shockStroke -- only exists while a slam ring is spreading
@@ -352,12 +353,13 @@ local function show(f, width, alpha)
 end
 
 local function newView(l)
+	local color = Maps.get(world.id).laser
 	return {
-		warnWide = beam(warnLayer, l, 1, rgb(255, 20, 50)),
-		warnThin = beam(warnLayer, l, 2, rgb(255, 120, 135)),
-		glow = beam(beamLayer, l, 1, rgb(255, 20, 60)),
-		core = beam(beamLayer, l, 2, hex("#ff1f45")),
-		mid = beam(beamLayer, l, 3, hex("#ff7a8c")),
+		warnWide = beam(warnLayer, l, 1, color.warn),
+		warnThin = beam(warnLayer, l, 2, color.thin),
+		glow = beam(beamLayer, l, 1, color.glow),
+		core = beam(beamLayer, l, 2, color.core),
+		mid = beam(beamLayer, l, 3, color.mid),
 		hot = beam(beamLayer, l, 4, Color3.new(1, 1, 1)),
 	}
 end
@@ -438,6 +440,8 @@ startRun = function()
 	table.clear(trail)
 	clearParticles()
 	powers:reset()
+	fireballs:reset()
+	blackHole:reset()
 	powers.armor = profile.shield == true -- the 2 day streak reward
 	shockAge, popupLeft = 1, 0
 	releaseAll()
@@ -451,9 +455,10 @@ startRun = function()
 			keys[k] = true
 		end
 	end
-	bestLabel.Text = string.format("Best %.2fs", profile.stats.best)
+	world:load(mapId)
+	bestLabel.Text = string.format("Best %.2fs", profile.mapBest[mapId] or 0)
 	timerLabel.Text = "0.00"
-	remotes.StartRun:FireServer()
+	remotes.StartRun:FireServer(mapId)
 	setState("play")
 end
 
@@ -476,7 +481,7 @@ local function snapshot()
 			table.insert(beams, { x = l.x, y = l.y, a = l.a, age = l.age, warn = l.warn })
 		end
 	end
-	return { inRun = inRun, x = body.x, y = body.y, size = SIZE, time = time_, dead = body.dead, face = faceOptions(), lasers = beams }
+	return { map = world.id, hole = inRun and blackHole:snapshot() or nil, fireballs = inRun and fireballs:snapshot() or nil, inRun = inRun, x = body.x, y = body.y, size = SIZE, time = time_, dead = body.dead, face = faceOptions(), lasers = beams }
 end
 
 local function update(dt)
@@ -578,6 +583,7 @@ local function update(dt)
 		Tutorial.event("jump")
 		dust(body.x, body.y + HALF, 6)
 	end
+	local fallSpeed = body.vy
 	local g = ((body.vy < 0 and not keys.jump) and GRAVITY * 2.2 or GRAVITY) * (has("lowgrav") and 0.45 or 1)
 	body.vy = math.min(body.vy + g * dt, 1100)
 	if body.slam then
@@ -588,16 +594,28 @@ local function update(dt)
 		body.vy = 0
 	end
 
+	world:move(time_)
+	if body.grounded and body.on and body.on.move then
+		body.x += body.on.shift
+	end
+
 	local prevBottom = body.y + HALF
-	body.x = math.clamp(body.x + body.vx * dt, HALF - pad, W + pad - HALF)
-	body.y += body.vy * dt
+	-- the black hole: a slam or dash still beats it
+	local rate = powers:rate()
+	local pullX, pullY, suck, under = BlackHole.tug(blackHole.hole, body.x, body.y, fallSpeed, dt * rate)
+	if suck and not body.slam and body.dashing <= 0 then
+		body.vy = suck
+	end
+	body.x = math.clamp(body.x + (body.vx + pullX * rate) * dt, HALF - pad, W + pad - HALF)
+	body.y += (body.vy + (body.grounded and 0 or pullY * rate)) * dt
 	local wasGrounded = body.grounded
 	body.grounded = false
 	for _, p in SURFACES do
-		if body.x + HALF > p.x and body.x - HALF < p.x + p.w and body.vy >= 0 and prevBottom <= p.y + 0.5 and body.y + HALF >= p.y then
+		if body.x + HALF > p.x and body.x - HALF < p.x + p.w and body.vy >= 0 and prevBottom <= p.y + 0.5 and body.y + HALF >= p.y
+			and not (under and p ~= GROUND and p.y < under) then
 			body.y = p.y - HALF
 			body.vy = 0
-			body.grounded = true
+			body.grounded, body.on = true, p
 			if not wasGrounded then
 				body.squash = body.slam and 0.35 or 0.22
 				dust(body.x, p.y, body.slam and 20 or 7)
@@ -679,7 +697,7 @@ local function update(dt)
 			local dx, dy = math.cos(l.a), math.sin(l.a)
 			for _ = 1, 5 do
 				local along = rand(-420, 420)
-				emit(l.x + dx * along, l.y + dy * along, 2, { color = hex("#ff8a9a"), size = 5, speed = 220, gravity = 500, life = 0.35 })
+				emit(l.x + dx * along, l.y + dy * along, 2, { color = Maps.get(mapId).laser.spark, size = 5, speed = 220, gravity = 500, life = 0.35 })
 			end
 		end
 		if l.age < l.warn + STRIKE then
@@ -722,6 +740,38 @@ local function update(dt)
 			Tutorial.event("dodge")
 		end
 	end
+	-- Lava Peak also drops fireballs
+	if world.id == "lava" and not Tutorial.active then
+		if body.countdown or has("nolasers") then
+			fireballs:reset()
+		else
+			local struck, landed = fireballs:update(dt * laserRate, time_, body, HALF, SURFACES)
+			for _, at in landed do
+				emit(at.x, at.y, 10, { color = hex("#ff9a2a"), size = 6, speed = 220, lift = 100, life = 0.4 })
+			end
+			if struck and body.safe <= 0 then
+				if not powers:absorb() then
+					die()
+					return
+				end
+				fireballs:remove(struck)
+			end
+		end
+	end
+
+	-- Star Station has a black hole
+	if world.id == "space" and not Tutorial.active then
+		if body.countdown or has("nolasers") then
+			blackHole:reset()
+		elseif blackHole:update(dt * laserRate, body, HALF) and body.safe <= 0 then
+			if not powers:absorb() then
+				die()
+				return
+			end
+			blackHole:collapse()
+		end
+	end
+
 	for i = #lasers, 1, -1 do
 		local l = lasers[i]
 		if l.age >= (l.fake and l.warn or l.warn + STRIKE + 0.15) then
@@ -764,6 +814,10 @@ end
 
 local openLocker, openBoard, renderAdmin
 
+local function open(map)
+	return profile.admin == true or profile.stats.best >= map.need
+end
+
 local function primary(b)
 	b.BackgroundColor3 = UI.primary
 	b.TextSize = 24
@@ -797,7 +851,30 @@ adminButton = button(menu, "Admin Panel", 404, 440, 152, 42, function()
 	setState("admin")
 	renderAdmin()
 end)
+local mapButton
+local function showMap()
+	local index = table.find(Maps.list, Maps.get(mapId))
+	local following = Maps.list[index + 1]
+	local hint = following and not open(following) and `\nSurvive {following.need}s to unlock {following.name}` or ""
+	mapButton.Text = `🗺️ Map: {Maps.get(mapId).name}  ▶{hint}`
+end
+mapButton = button(menu, "", 330, 488, 300, 48, function()
+	-- the next unlocked map, going round
+	local index = table.find(Maps.list, Maps.get(mapId))
+	for step = 1, #Maps.list do
+		local map = Maps.list[(index - 1 + step) % #Maps.list + 1]
+		if open(map) then
+			mapId = map.id
+			break
+		end
+	end
+	world:load(mapId)
+	showMap()
+end, 14)
+showMap()
+
 function Tutorial.play()
+	mapId = "city"
 	startRun()
 	Tutorial.start()
 	timerLabel.Visible, bestLabel.Visible = false, false
@@ -946,6 +1023,7 @@ local boardNote = label(board, "", 0, 114, W, 20, 14, UI.muted)
 local list = UI.scroll(board, 160, 140, 652, 444)
 local boardKind, boardRequest = "all", 0
 local boardTabs = {}
+local boardMap, boardMapButton = "city", nil
 
 local function showBoard()
 	for kind, b in boardTabs do
@@ -956,7 +1034,7 @@ local function showBoard()
 	list:ClearAllChildren()
 	list.CanvasPosition = Vector2.zero
 	boardNote.Text = "Loading..."
-	local rows, resetsIn = remotes.GetBoard:InvokeServer(boardKind)
+	local rows, resetsIn = remotes.GetBoard:InvokeServer(boardKind, boardMap)
 	if request ~= boardRequest then -- another tab was picked while this one loaded
 		return
 	end
@@ -994,9 +1072,17 @@ for i, entry in { { "all", "All time" }, { "week", "This week" }, { "friends", "
 	end)
 end
 
+boardMapButton = button(board, "", 20, 68, 176, 40, function()
+	boardMap = Maps.list[table.find(Maps.list, Maps.get(boardMap)) % #Maps.list + 1].id
+	boardMapButton.Text = `🗺️ {Maps.get(boardMap).name} ▶`
+	showBoard()
+end, 14)
+
 openBoard = function()
 	returnTo = state
 	setState("board")
+	boardMap = mapId
+	boardMapButton.Text = `🗺️ {Maps.get(boardMap).name} ▶`
 	showBoard()
 end
 
@@ -1056,12 +1142,13 @@ finish = function()
 		end
 	end
 	local seconds = math.floor(time_ * 100) / 100
-	local newBest = not body.bot and seconds > profile.stats.best
+	local best = profile.mapBest[mapId] or 0
+	local newBest = not body.bot and seconds > best
 	finalTime.Text = string.format("%.2fs", seconds)
 	if tainted then
 		finalNote.Text = "Admin effects were on, so this run doesn't count."
 	else
-		finalNote.Text = newBest and "New personal best!" or string.format("Best: %.2fs", profile.stats.best)
+		finalNote.Text = newBest and "New best on this map!" or string.format("Best on this map: %.2fs", best)
 	end
 	unlockNote.Text = ""
 	showNext(nil)
@@ -1167,6 +1254,7 @@ end)
 
 local function stopWatching()
 	watched = nil
+	world:load(mapId)
 	if state == "watch" then
 		setState(beforeWatch)
 	end
@@ -1194,6 +1282,8 @@ end)
 local function drawWorld(top)
 	if state == "watch" then
 		local f, host = watched.frame, watched.host
+		world:load(f.map)
+		world:move(f.time)
 		timerLabel.Text = f.inRun and string.format("%.2f", f.time) or "waiting for a run..."
 		liveLabel.Text = `🔴 LIVE: you are watching {host.name}`
 		if f.inRun then
@@ -1275,11 +1365,11 @@ local function draw()
 	stage.Position = UDim2.new(0.5, (math.random() - 0.5) * jitter, 0.5, (math.random() - 0.5) * jitter)
 	stage.Rotation = (has("upsidedown") and state == "play") and 180 or 0
 
-	for _, s in stars do
+	for _, s in world.stars do
 		s.dot.BackgroundTransparency = 0.45 - 0.35 * math.sin(clock * 1.5 + s.phase)
 	end
-	disco.Visible = has("disco")
-	disco.BackgroundColor3 = Color3.fromHSV((clock * 240 / 360) % 1, 0.8, 1)
+	world.disco.Visible = has("disco")
+	world.disco.BackgroundColor3 = Color3.fromHSV((clock * 240 / 360) % 1, 0.8, 1)
 
 	for _, c in playCanvases do
 		c:begin()
@@ -1339,12 +1429,28 @@ local function draw()
 		beams = lasers
 	end
 	drawLasers(beams)
+	if state == "watch" then
+		fireballs:draw(watched.frame.fireballs)
+	elseif (state == "play" or state == "dying" or state == "pause") and world.id == "lava" then
+		fireballs:draw(fireballs.list)
+	else
+		fireballs:draw(nil)
+	end
+	if state == "watch" then
+		blackHole:draw(watched.frame.hole)
+	elseif (state == "play" or state == "dying" or state == "pause") and world.id == "space" then
+		blackHole:draw(blackHole.hole)
+	else
+		blackHole:draw(nil)
+	end
 	particleLayer.Visible = state == "play" or state == "dying" or state == "pause"
 
 	if state == "menu" then
 		preview(menuPicture, 128, 128, 44)
 		flame.draw(flamePreview or profile.today and profile.today.streak or 0, clock)
 		adminButton.Visible = profile.admin == true
+		showMap()
+		world:load(mapId)
 	elseif state == "locker" then
 		preview(lockerPicture, 220, 220, 70)
 	end
@@ -1496,6 +1602,8 @@ local function driveBot(dt)
 		size = SIZE, pad = pad, width = W, floor = GROUND.y, surfaces = SURFACES, beam = BEAM, strike = STRIKE,
 		gravity = GRAVITY, jump = JUMP, speed = SPEED, slamSpeed = SLAM_SPEED,
 		dashSpeed = DASH_SPEED, dashTime = DASH_TIME, dashSafe = DASH_SAFE,
+		fireballs = world.id == "lava" and fireballs.list or {}, fireballHeight = Fireballs.heightAt,
+		hole = blackHole.hole, holeTug = BlackHole.tug, holeCore = BlackHole.core,
 		laserSpeed = (1 + HARD.levelAt(time_) * HARD.boost) * powers:rate(),
 	}, body, lasers)
 	keys.left, keys.right = act.move < 0, act.move > 0
@@ -1537,7 +1645,7 @@ end)
 -- the game is built and drawing behind the loading screen; fetch the rest before showing it
 for i, kind in { "all", "week", "friends" } do
 	loading:step(0.65 + i * 0.08, "Loading leaderboards")
-	pcall(remotes.GetBoard.InvokeServer, remotes.GetBoard, kind)
+	pcall(remotes.GetBoard.InvokeServer, remotes.GetBoard, kind, "city")
 end
 loading:assets({ gui }, 0.9, 0.98, "Loading graphics")
 loading:finish()

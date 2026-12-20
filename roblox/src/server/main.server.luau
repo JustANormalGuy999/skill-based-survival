@@ -10,6 +10,7 @@ local HttpService = game:GetService("HttpService")
 
 local Cosmetics = require(ReplicatedStorage.Shared.Cosmetics)
 local Challenges = require(ReplicatedStorage.Shared.Challenges)
+local Maps = require(ReplicatedStorage.Shared.Maps)
 
 Players.CharacterAutoLoads = false -- the game is drawn on screen
 
@@ -85,9 +86,11 @@ local function fillIn(profile)
 		end
 	end
 	if profile.epoch < world.epoch then -- the leaderboard was reset since they last played
-		profile.stats.best = 0
+		profile.stats.best, profile.mapBest, profile.weekBests = 0, {}, nil
 		profile.epoch = world.epoch
 	end
+	-- times from before there were maps were all set in the city
+	profile.mapBest = profile.mapBest or { city = profile.stats.best }
 	return profile
 end
 
@@ -126,6 +129,7 @@ local streakShield = {}
 -- what a player's own screen needs
 local function view(player)
 	local profile = getProfile(player)
+	profile.mapBest = profile.mapBest or {}
 	local copy = table.clone(profile)
 	local saved = Challenges.progress(profile)
 	local today = { secondsLeft = Challenges.secondsLeft(), list = {} }
@@ -153,11 +157,15 @@ local boardCache = {} -- name -> { rows, time }
 local friendCache = {} -- userId -> { set, time }
 
 -- a new board every Monday (UTC), and whenever the admin resets
-local function weekName()
-	return `week_{math.floor((os.time() + 3 * 86400) / 604800)}_{world.epoch}`
+local function weekName(map)
+	local middle = map == "city" and "" or map .. "_"
+	return `week_{middle}{math.floor((os.time() + 3 * 86400) / 604800)}_{world.epoch}`
 end
-local function weekStore()
-	return DataStoreService:GetOrderedDataStore(weekName())
+local function weekStore(map)
+	return DataStoreService:GetOrderedDataStore(weekName(map))
+end
+local function allStore(map)
+	return map == "city" and bestStore or DataStoreService:GetOrderedDataStore(`best_{map}_v1`)
 end
 local function secondsToReset()
 	return 604800 - (os.time() + 3 * 86400) % 604800
@@ -213,15 +221,15 @@ local function cached(name, force, read)
 	return entry and entry.rows or {}
 end
 
-local function topRows(force)
-	return cached("all", force, function()
-		return readTop(bestStore)
+local function topRows(map, force)
+	return cached("all_" .. map, force, function()
+		return readTop(allStore(map))
 	end)
 end
 
-local function weekRows()
-	return cached(weekName(), false, function()
-		return readTop(weekStore())
+local function weekRows(map)
+	return cached(weekName(map), false, function()
+		return readTop(weekStore(map))
 	end)
 end
 
@@ -249,9 +257,9 @@ local function friendSet(userId)
 	return set
 end
 
-local function friendRows(userId)
-	return cached("friends_" .. userId, false, function()
-		return readTop(bestStore, friendSet(userId))
+local function friendRows(userId, map)
+	return cached(`friends_{map}_{userId}`, false, function()
+		return readTop(allStore(map), friendSet(userId))
 	end)
 end
 
@@ -299,7 +307,7 @@ local function editProfile(profile, op, value)
 	elseif op == "ban" then
 		profile.banned = value
 	elseif op == "delete_time" then
-		profile.stats.best, profile.weekBest = 0, 0
+		profile.stats.best, profile.weekBest, profile.mapBest, profile.weekBests = 0, 0, {}, nil
 	elseif op == "gift" or op == "ungift" then
 		local index = table.find(profile.gifts, value)
 		if index then
@@ -355,7 +363,7 @@ local function apply(message)
 		table.clear(boardCache)
 		for _, player in Players:GetPlayers() do
 			local profile = getProfile(player)
-			profile.stats.best, profile.epoch = 0, world.epoch
+			profile.stats.best, profile.mapBest, profile.weekBests, profile.epoch = 0, {}, nil, world.epoch
 			refresh(player)
 		end
 	end
@@ -413,8 +421,12 @@ tutorialRemote.OnServerEvent:Connect(function(player)
 	save(player.UserId)
 end)
 
-startRemote.OnServerEvent:Connect(function(player)
-	runs[player.UserId] = { started = os.clock(), tainted = #effectsFor(player) > 0 }
+startRemote.OnServerEvent:Connect(function(player, mapId)
+	local map = Maps.get(mapId)
+	if not isAdmin(player) and getProfile(player).stats.best < map.need then
+		map = Maps.list[1]
+	end
+	runs[player.UserId] = { started = os.clock(), tainted = #effectsFor(player) > 0, map = map.id }
 end)
 
 local function whole(n, limit)
@@ -436,7 +448,9 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close, moves)
 	end
 
 	local stats = profile.stats
-	local newBest = seconds > stats.best
+	local map = run.map
+	profile.mapBest = profile.mapBest or {}
+	local newBest = seconds > (profile.mapBest[map] or 0)
 	stats.runs += 1
 	stats.total += seconds
 	stats.jumps += whole(jumps, seconds * 4 + 5)
@@ -465,44 +479,47 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close, moves)
 		nojump = whole(jumps, seconds * 4 + 5) == 0 and seconds or 0,
 	})
 	if newBest then
-		stats.best = math.floor(seconds * 100) / 100
+		profile.mapBest[map] = math.floor(seconds * 100) / 100
+		stats.best = math.max(stats.best, profile.mapBest[map])
 		pcall(function()
-			bestStore:SetAsync(tostring(id), math.floor(seconds * 100))
+			allStore(map):SetAsync(tostring(id), math.floor(seconds * 100))
 		end)
 	end
 
-	local week = weekName()
-	if profile.week ~= week then
-		profile.week, profile.weekBest = week, 0
+	local week = weekName("city")
+	if profile.week ~= week or not profile.weekBests then
+		profile.weekBests = { city = profile.week == week and profile.weekBest or 0 }
+		profile.week = week
 	end
-	if seconds > profile.weekBest then
-		profile.weekBest = math.floor(seconds * 100) / 100
+	if seconds > (profile.weekBests[map] or 0) then
+		profile.weekBests[map] = math.floor(seconds * 100) / 100
 		pcall(function()
-			weekStore():SetAsync(tostring(id), math.floor(seconds * 100))
+			weekStore(map):SetAsync(tostring(id), math.floor(seconds * 100))
 		end)
-		boardCache[week] = nil
+		boardCache[weekName(map)] = nil
 	end
 
 	local rank = 0
-	for place, row in topRows(newBest) do
+	for place, row in topRows(map, newBest) do
 		if row.userId == id then
 			rank = place
 		end
 	end
-	if rank > 0 and (stats.bestRank == 0 or rank < stats.bestRank) then
+	if map == "city" and rank > 0 and (stats.bestRank == 0 or rank < stats.bestRank) then -- rank rewards are city only
 		stats.bestRank = rank
 	end
 	task.spawn(save, id)
 	return view(player), rank, finished
 end
 
-boardRemote.OnServerInvoke = function(player, kind)
+boardRemote.OnServerInvoke = function(player, kind, mapId)
+	local map = Maps.get(mapId).id
 	if kind == "week" then
-		return weekRows(), secondsToReset()
+		return weekRows(map), secondsToReset()
 	elseif kind == "friends" then
-		return friendRows(player.UserId)
+		return friendRows(player.UserId, map)
 	end
-	return topRows(false)
+	return topRows(map, false)
 end
 
 -- the admin's run, shown to everyone else in this server
@@ -595,12 +612,14 @@ local function change(userId, op, value)
 end
 
 local function removeTime(userId)
-	pcall(function()
-		bestStore:RemoveAsync(tostring(userId))
-	end)
-	pcall(function()
-		weekStore():RemoveAsync(tostring(userId))
-	end)
+	for _, map in Maps.list do
+		pcall(function()
+			allStore(map.id):RemoveAsync(tostring(userId))
+		end)
+		pcall(function()
+			weekStore(map.id):RemoveAsync(tostring(userId))
+		end)
+	end
 	change(userId, "delete_time")
 	table.clear(boardCache)
 end
@@ -647,17 +666,20 @@ adminRemote.OnServerInvoke = function(admin, action, target, value)
 	elseif action == "reset_board" then
 		world.epoch += 1
 		saveWorld()
-		pcall(function()
-			for _ = 1, 10 do
-				local page = bestStore:GetSortedAsync(false, 100):GetCurrentPage()
-				if #page == 0 then
-					break
+		for _, map in Maps.list do
+			pcall(function()
+				local store = allStore(map.id)
+				for _ = 1, 10 do
+					local page = store:GetSortedAsync(false, 100):GetCurrentPage()
+					if #page == 0 then
+						break
+					end
+					for _, entry in page do
+						store:RemoveAsync(entry.key)
+					end
 				end
-				for _, entry in page do
-					bestStore:RemoveAsync(entry.key)
-				end
-			end
-		end)
+			end)
+		end
 		table.clear(boardCache)
 		broadcast({ type = "reset", epoch = world.epoch })
 	elseif action == "unban" and type(value) == "string" then

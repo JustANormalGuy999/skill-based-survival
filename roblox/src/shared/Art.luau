@@ -315,7 +315,7 @@ function Art.drawTrail(c, points, size, loadout, t)
 			c:circle(x + wob * 0.15, y + wob * 0.15, size * 0.42 * k, hex("#6fd8ff"), alpha * 0.55)
 			c:circle(x, y, size * 0.22 * k, WHITE, alpha)
 		elseif id == "aurora" then
-			c:rect(x - size * 0.12, y - size * 0.55 * k + wob, size * 0.24, size * 1.1 * k, hsl(140 + math.sin(i * 0.5 + t * 2) * 90, 0.9, 0.62), alpha * 0.7, size * 0.12)
+			c:rect(x - size * 0.12, y - size * 0.35 * k + wob * 0.4, size * 0.24, size * 0.7 * k, hsl(140 + math.sin(i * 0.5 + t * 2) * 90, 0.9, 0.62), alpha * 0.7, size * 0.12)
 		elseif id == "dots" then
 			c:circle(x + wob * 0.4, y + wob, size * 0.16 * k + 1, hex("#8fd3ff"), alpha)
 		elseif id == "spark" then

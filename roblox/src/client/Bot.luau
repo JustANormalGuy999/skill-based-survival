@@ -30,6 +30,7 @@ local function step(rules, b, move, hold)
 	if b.buffer > 0 and b.coyote > 0 then
 		b.vy, b.buffer, b.coyote, b.grounded, b.squash = -rules.jump, 0, 0, false, -0.2
 	end
+	local fallSpeed = b.vy
 	local g = (b.vy < 0 and not hold) and rules.gravity * 2.2 or rules.gravity
 	b.vy = math.min(b.vy + g * STEP, 1100)
 	if b.slam then
@@ -40,12 +41,20 @@ local function step(rules, b, move, hold)
 		b.vy = 0
 	end
 	local bottom = b.y + half
-	b.x = math.clamp(b.x + vx * STEP, half - rules.pad, rules.width + rules.pad - half)
-	b.y += b.vy * STEP
+	local pullX, pullY, suck, under = 0, 0, nil, nil
+	if rules.hole then
+		pullX, pullY, suck, under = rules.holeTug(rules.hole, b.x, b.y, fallSpeed, STEP)
+		if suck and not b.slam and b.dashing <= 0 then
+			b.vy = suck
+		end
+	end
+	b.x = math.clamp(b.x + (vx + pullX) * STEP, half - rules.pad, rules.width + rules.pad - half)
+	b.y += (b.vy + (b.grounded and 0 or pullY)) * STEP
 	local was = b.grounded
 	b.grounded = false
 	for _, p in rules.surfaces do
-		if b.x + half > p.x and b.x - half < p.x + p.w and b.vy >= 0 and bottom <= p.y + 0.5 and b.y + half >= p.y then
+		if b.x + half > p.x and b.x - half < p.x + p.w and b.vy >= 0 and bottom <= p.y + 0.5 and b.y + half >= p.y
+			and not (under and p.y < rules.floor and p.y < under) then
 			b.y, b.vy, b.grounded = p.y - half, 0, true
 			if not was then
 				b.squash = b.slam and 0.35 or 0.22
@@ -92,6 +101,14 @@ local function try(rules, body, seen, first, second)
 		step(rules, b, move, hold)
 		t += STEP
 		if b.safe <= 0 then
+			local hole = rules.hole -- stay out of the black hole
+			if hole then
+				local gap = math.sqrt((b.x - hole.x) ^ 2 + (b.y - hole.y) ^ 2) - rules.size / 2 - rules.holeCore
+				if gap < 0 then
+					return t, gap, b.x
+				end
+				room = math.min(room, gap)
+			end
 			for _, l in seen do
 				local age = l.age + t * rules.laserSpeed
 				if age >= l.warn and age < l.warn + rules.strike then
@@ -101,6 +118,15 @@ local function try(rules, body, seen, first, second)
 					end
 					room = math.min(room, gap)
 				end
+			end
+			-- and keep out from under the fireballs
+			for _, f in rules.fireballs do
+				local y = rules.fireballHeight(f.age + t * rules.laserSpeed)
+				local gap = math.max(math.abs(b.x - f.x), math.abs(b.y - y)) - rules.size / 2 - 23
+				if gap < 0 then
+					return t, gap, b.x
+				end
+				room = math.min(room, gap)
 			end
 		end
 	end

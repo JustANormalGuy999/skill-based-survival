@@ -13,7 +13,7 @@ local STEPS = {
 	{ event = "jump", need = 3, text = touch and "Tap ^ to jump. Try the platforms!" or "Jump with W or Space. Try the platforms!" },
 	{ event = "dash", need = 2, text = touch and "Tap >> to dash. You can't be zapped mid-dash." or "Dash with Shift or left click. You can't be zapped mid-dash." },
 	{ event = "slam", need = 2, text = touch and "Jump, then tap v to slam down" or "Jump, then press S to slam down" },
-	{ event = "dodge", need = 3, laser = 1.5, text = "A faint red beam is a warning. Get out before it fires!" },
+	{ event = "dodge", need = 3, laser = 1.5, text = "A faint beam is a warning. Get out before it fires!" },
 	{ event = "perfect", need = 1, laser = 1.6, mixed = true, tries = 6,
 		text = "Pro move: dash THROUGH a laser just as it fires to recharge your dash" },
 }

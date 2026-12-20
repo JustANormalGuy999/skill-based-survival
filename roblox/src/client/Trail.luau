@@ -175,7 +175,7 @@ function Trail:draw(points, size, loadout, t, length)
 			place(slot.head, x, y, inner, inner, WHITE, alpha)
 		elseif id == "aurora" then
 			slot.corner.CornerRadius = UDim.new(0, size * 0.12)
-			place(f, x, y + wob, size * 0.24, size * 1.1 * k,
+			place(f, x, y + wob * 0.4, size * 0.24, size * 0.7 * k,
 				Art.hsl(140 + math.sin(i * 0.5 + t * 2) * 90, 0.9, 0.62), alpha * 0.7)
 		elseif id == "dots" then
 			local d = (size * 0.16 * k + 1) * 2
