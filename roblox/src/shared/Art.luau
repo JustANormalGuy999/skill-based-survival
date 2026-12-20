@@ -19,6 +19,8 @@ function Art.fill(id, t)
 		return hsl(255 + math.sin(t * 1.7) * 45, 0.8, 0.48)
 	elseif id == "rainbow" then
 		return hsl(t * 80, 0.9, 0.6)
+	elseif id == "bluefire" then
+		return hsl(208 + math.sin(t * 5) * 16 + math.sin(t * 13) * 6, 1, 0.55 + math.sin(t * 9) * 0.07)
 	end
 	return Cosmetics.find("color", id).color
 end
@@ -51,7 +53,33 @@ local function crown(c, fill, edge, gem)
 	end
 end
 
+-- a small pointed flame standing on (x, y)
+local function flame(c, x, y, w, h, lean, outer, inner)
+	c:poly({ { x - w, y }, { x - w * 0.7, y - h * 0.45 }, { x + lean, y - h }, { x + w * 0.75, y - h * 0.4 }, { x + w, y },
+		{ x, y + w * 0.5 } }, outer)
+	c:poly({ { x - w * 0.5, y }, { x + lean * 0.5, y - h * 0.55 }, { x + w * 0.5, y }, { x, y + w * 0.25 } }, inner)
+end
+
 local hats = {
+	embercrown = function(c, t)
+		for i, x in { -0.3, 0, 0.3 } do
+			local h = (i == 2 and 0.46 or 0.32) + math.sin(t * 9 + i * 2) * 0.05
+			flame(c, x, -0.6, 0.11, h, math.sin(t * 7 + i) * 0.06, hex("#ff5a14"), hex("#ffd83d"))
+		end
+		c:poly({ { -0.42, -0.48 }, { -0.46, -0.7 }, { -0.22, -0.6 }, { 0, -0.74 }, { 0.22, -0.6 }, { 0.46, -0.7 }, { 0.42, -0.48 } },
+			hex("#3a1410"), 1, hex("#ff8a2a"))
+		c:circle(0, -0.57, 0.06, hex("#ffd83d"))
+	end,
+	flamehalo = function(c, t)
+		local y = -0.82 + math.sin(t * 3) * 0.04
+		for i = 0, 6 do
+			local a = PI * i / 6
+			local h = 0.2 + math.sin(t * 10 + i * 1.9) * 0.06
+			flame(c, -math.cos(a) * 0.4, y - math.sin(a) * 0.1, 0.075, h, math.sin(t * 6 + i) * 0.05, hex("#9fc6ff"), WHITE)
+		end
+		c:arc(0, y, 0.42, 0.13, 0, TAU, rgb(190, 220, 255), 0.17, 0.35)
+		c:arc(0, y, 0.42, 0.13, 0, TAU, WHITE, 0.07)
+	end,
 	cap = function(c)
 		dome(c, 0, -0.47, 0.38, 0.3, hex("#e5383b"))
 		c:rect(0.1, -0.54, 0.56, 0.1, hex("#b21e2b"), 1, 0.05)
@@ -280,6 +308,11 @@ function Art.drawTrail(c, points, size, loadout, t)
 		if id == "fade" then
 			local s = size * (0.5 + k * 0.45)
 			c:rect(x - s / 2, y - s / 2, s, s, Art.fill(loadout.color, t), alpha, s * 0.16)
+		elseif id == "comet" then
+			c:circle(x + wob * 0.15, y + wob * 0.15, size * 0.42 * k, hex("#6fd8ff"), alpha * 0.55)
+			c:circle(x, y, size * 0.22 * k, WHITE, alpha)
+		elseif id == "aurora" then
+			c:rect(x - size * 0.12, y - size * 0.55 * k + wob, size * 0.24, size * 1.1 * k, hsl(140 + math.sin(i * 0.5 + t * 2) * 90, 0.9, 0.62), alpha * 0.7, size * 0.12)
 		elseif id == "dots" then
 			c:circle(x + wob * 0.4, y + wob, size * 0.16 * k + 1, hex("#8fd3ff"), alpha)
 		elseif id == "spark" then

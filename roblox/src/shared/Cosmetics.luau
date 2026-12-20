@@ -24,6 +24,8 @@ Cosmetics.sets = {
 		item("rainbow", "Rainbow", "best", 35), -- cycles
 		item("gold", "Solid Gold", "rank", 1, rgb(245, 185, 33)),
 		item("galaxy", "Galaxy", "gift", "galaxy"), -- cycles
+		item("flameorange", "Flame Orange", "streak", 5, rgb(255, 98, 20)),
+		item("bluefire", "Blue Fire", "streak", 15, rgb(30, 150, 255)), -- flickers
 		item("mint", "Mint", "challenges", 1, rgb(150, 255, 205)),
 		item("peach", "Peach", "challenges", 10, rgb(255, 184, 150)),
 		item("crimson", "Crimson", "challenges", 25, rgb(170, 20, 60)),
@@ -53,6 +55,8 @@ Cosmetics.sets = {
 		item("crown", "Champion Crown", "rank", 1),
 		item("wings", "Golden Wings", "gift", "wings"),
 		item("jester", "Jester Hat", "gift", "jester"),
+		item("embercrown", "Ember Crown", "streak", 10),
+		item("flamehalo", "Flaming Halo", "streak", 25),
 		item("vip", "VIP Shades", "gift", "vip"),
 		item("tiara", "Diamond Tiara", "gift", "tiara"),
 	},
@@ -69,6 +73,8 @@ Cosmetics.sets = {
 		item("lightning", "Lightning", "best", 45),
 		item("stars", "Stardust", "rank", 20),
 		item("royal", "Royal Gold", "rank", 1),
+		item("comet", "Comet", "streak", 3),
+		item("aurora", "Aurora", "streak", 7),
 		item("confetti", "Confetti", "gift", "confetti"),
 	},
 }
@@ -102,6 +108,8 @@ function Cosmetics.describe(it)
 		return "Free"
 	elseif it.stat == "gift" then
 		return "Admin gift only"
+	elseif it.stat == "streak" then
+		return `Play {n} days in a row`
 	elseif it.stat == "challenges" then
 		return n == 1 and "Finish a daily challenge" or `Finish {n} daily challenges`
 	elseif it.stat == "runs" then

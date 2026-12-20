@@ -120,6 +120,9 @@ local function save(userId)
 	end
 end
 
+-- reaching a 2 day streak: a shield at the start of every run, until they leave
+local streakShield = {}
+
 -- what a player's own screen needs
 local function view(player)
 	local profile = getProfile(player)
@@ -131,8 +134,10 @@ local function view(player)
 			tier = Challenges.tiers[i], text = challenge.text, target = challenge.target, progress = saved.progress[i],
 		}
 	end
+	today.streak = (profile.lastDay or 0) >= Challenges.day() - 1 and profile.streak or 0
 	copy.today = today
 	copy.admin = isAdmin(player)
+	copy.shield = streakShield[player.UserId]
 	if copy.admin then
 		copy.gifts = Cosmetics.gifts
 	end
@@ -440,6 +445,17 @@ endRemote.OnServerInvoke = function(player, seconds, jumps, close, moves)
 	moves = type(moves) == "table" and moves or {}
 	local dashes = whole(moves.dashes, seconds * 8 + 5)
 	local slams = whole(moves.slams, seconds * 3 + 5)
+	-- daily streak: days in a row with at least one run
+	local day = Challenges.day()
+	if profile.lastDay ~= day then
+		profile.streak = profile.lastDay == day - 1 and (profile.streak or 0) + 1 or 1
+		profile.lastDay = day
+		stats.streak = math.max(stats.streak or 0, profile.streak)
+		if profile.streak == 2 then
+			streakShield[id] = true
+		end
+	end
+
 	local finished = Challenges.add(profile, {
 		seconds = seconds, runs = 1,
 		jumps = whole(jumps, seconds * 4 + 5), close = whole(close, seconds * 6 + 5),
@@ -699,7 +715,7 @@ end
 Players.PlayerRemoving:Connect(function(player)
 	local id = player.UserId
 	save(id)
-	profiles[id], loaded[id], runs[id] = nil, nil, nil
+	profiles[id], loaded[id], runs[id], streakShield[id] = nil, nil, nil, nil
 end)
 
 game:BindToClose(function()

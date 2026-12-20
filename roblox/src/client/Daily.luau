@@ -29,7 +29,7 @@ function Daily.build(screen, back)
 	end
 
 	local total = UI.label(screen, "", 0, 486, 960, 26, 18)
-	UI.label(screen, "Finish challenges to unlock new cube colors in the Locker Room.", 0, 516, 960, 22, 15, UI.muted)
+	UI.label(screen, "Challenges unlock cube colors. Playing days in a row unlocks streak rewards, from 2 days up to 25.", 0, 516, 960, 22, 15, UI.muted)
 
 	-- today: profile.today from the server; done: how many ever completed
 	return function(today, done)
@@ -46,7 +46,7 @@ function Daily.build(screen, back)
 		end
 		local left = today and today.secondsLeft
 		resets.Text = left and string.format("New challenges in %dh %dm", left // 3600, left % 3600 // 60) or ""
-		total.Text = `Challenges completed: {done or 0}`
+		total.Text = `🔥 Daily streak: {today and today.streak or 0}    •    Challenges completed: {done or 0}`
 	end
 end
 

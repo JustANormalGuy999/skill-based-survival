@@ -17,6 +17,9 @@ local Scenery = require(script.Parent.Scenery)
 local Tutorial = require(script.Parent.Tutorial)
 local Daily = require(script.Parent.Daily)
 local Bot = require(script.Parent.Bot)
+local Powerups = require(script.Parent.Powerups)
+local NextUnlock = require(script.Parent.NextUnlock)
+local StreakBadge = require(script.Parent.StreakBadge)
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 
 local player = Players.LocalPlayer
@@ -156,6 +159,7 @@ local function newBar(color)
 end
 local barFrames = { dash = newBar(hex("#8ff0ff")), slam = newBar(hex("#ffd83d")) }
 local beamLayer = layer(6)
+local powers = Powerups.new(stage, cubeHolder, W)
 local front = Canvas.new(stage, 7)
 local particleLayer = layer(7)
 local shockwave, shockStroke -- only exists while a slam ring is spreading
@@ -431,6 +435,8 @@ startRun = function()
 	table.clear(lasers)
 	table.clear(trail)
 	clearParticles()
+	powers:reset()
+	powers.armor = profile.shield == true -- the 2 day streak reward
 	shockAge, popupLeft = 1, 0
 	releaseAll()
 	body = {
@@ -521,7 +527,7 @@ local function update(dt)
 		body.y += (SIZE - size) / 2
 		SIZE, HALF = size, size / 2
 	end
-	local laserRate = (has("fast") and 2 or 1) * (1 + HARD.levelAt(time_) * HARD.boost)
+	local laserRate = (has("fast") and 2 or 1) * (1 + HARD.levelAt(time_) * HARD.boost) * powers:rate()
 
 	-- reaching HARD MODE stops the clock and clears the lasers for a countdown
 	body.go = (body.go or 0) - dt
@@ -616,6 +622,13 @@ local function update(dt)
 		table.remove(trail, 1)
 	end
 
+	if not Tutorial.active and not body.countdown then
+		local got = powers:update(dt, body, HALF, SURFACES)
+		if got then
+			popup.Text, popupLeft = got .. "!", 0.8
+		end
+	end
+
 	spawnIn -= dt * laserRate
 	local practice = Tutorial.update(dt)
 	if practice then
@@ -686,8 +699,10 @@ local function update(dt)
 			local gap = clearance(l)
 			if gap < 0 then
 				if not Tutorial.active then
-					die()
-					return
+					if not powers:absorb() then
+						die()
+						return
+					end
 				elseif not l.scored then
 					l.scored = true
 					Tutorial.event("hit")
@@ -778,6 +793,9 @@ soundButton = button(menu, "Sound: On (M)", 790, 20, 150, 38, toggleSound, 14)
 label(menu, "Move: A / D or arrows  •  Jump: W or Space  •  Slam: S or down  •  Dash: Shift or left click  •  Pause: P", 0, 548, W, 24, 14, UI.muted)
 
 
+local flame = StreakBadge.build(menu, 24, 354)
+local flamePreview -- the streak the admin is previewing, instead of the real one
+
 local over = screen("over", 0.18)
 label(over, "ZAPPED", 0, 108, W, 50, 36, rgb(255, 68, 89))
 local finalTime = label(over, "", 0, 170, W, 70, 64)
@@ -795,6 +813,8 @@ end)
 button(over, "Menu", 568, 400, 152, 42, function()
 	setState("menu")
 end)
+
+local showNext = NextUnlock.build(over)
 
 local pause = screen("pause", 0.35)
 label(pause, "PAUSED", 0, 190, W, 50, 36)
@@ -984,6 +1004,10 @@ local function setSharing(on)
 end
 local admin = screen("admin", 0.03)
 renderAdmin = AdminPanel.build(admin, {
+	previewFlame = function()
+		flamePreview = flame.preview(clock)
+		setState("menu")
+	end,
 	-- from: the time on the clock the bot starts at
 	watchBot = function(from)
 		startRun()
@@ -1021,6 +1045,7 @@ finish = function()
 		finalNote.Text = newBest and "New personal best!" or string.format("Best: %.2fs", profile.stats.best)
 	end
 	unlockNote.Text = ""
+	showNext(nil)
 	table.clear(lasers)
 	setState("over")
 	if newBest and not tainted then
@@ -1039,6 +1064,7 @@ finish = function()
 		finalNote.Text ..= "  •  Could not reach the leaderboard"
 		return
 	end
+	local newShield = updated.shield and not profile.shield
 	profile = updated
 	if rank > 0 then
 		finalNote.Text ..= `  •  Global rank #{rank}`
@@ -1052,6 +1078,9 @@ finish = function()
 		end
 	end
 	local news = {}
+	if newShield then
+		table.insert(news, "2 day streak! Every run starts with a shield until you leave.")
+	end
 	if completed and #completed > 0 then
 		table.insert(news, #completed == 1 and "Challenge done: " .. completed[1] or `{#completed} daily challenges done!`)
 		Sounds.fanfare()
@@ -1060,6 +1089,7 @@ finish = function()
 		table.insert(news, "Unlocked: " .. table.concat(fresh, ", "))
 	end
 	unlockNote.Text = table.concat(news, "\n")
+	showNext(profile.stats)
 end
 
 ---------- announcements ----------
@@ -1294,11 +1324,13 @@ local function draw()
 
 	if state == "menu" then
 		preview(menuPicture, 128, 128, 44)
+		flame.draw(flamePreview or profile.today and profile.today.streak or 0, clock)
 		adminButton.Visible = profile.admin == true
 	elseif state == "locker" then
 		preview(lockerPicture, 220, 220, 70)
 	end
 	stopButton.Visible = sharing
+	powers:draw(state == "play" or state == "dying" or state == "pause", SIZE)
 
 	local counting = (state == "play" or state == "pause") and (body.countdown ~= nil or (body.go or 0) > 0)
 	countLabel.Visible = counting and state == "play"
@@ -1445,7 +1477,7 @@ local function driveBot(dt)
 		size = SIZE, pad = pad, width = W, floor = GROUND.y, surfaces = SURFACES, beam = BEAM, strike = STRIKE,
 		gravity = GRAVITY, jump = JUMP, speed = SPEED, slamSpeed = SLAM_SPEED,
 		dashSpeed = DASH_SPEED, dashTime = DASH_TIME, dashSafe = DASH_SAFE,
-		laserSpeed = 1 + HARD.levelAt(time_) * HARD.boost,
+		laserSpeed = (1 + HARD.levelAt(time_) * HARD.boost) * powers:rate(),
 	}, body, lasers)
 	keys.left, keys.right = act.move < 0, act.move > 0
 	if act.jump then
