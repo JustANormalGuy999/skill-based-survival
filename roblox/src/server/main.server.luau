@@ -65,7 +65,6 @@ local effectsRemote = remote("RemoteEvent", "Effects")
 local announceRemote = remote("RemoteEvent", "Announce")
 local changedRemote = remote("RemoteEvent", "ProfileChanged")
 local framesRemote = remote("RemoteEvent", "Frames")
-local tellRemote = remote("RemoteEvent", "Tell")
 local tutorialRemote = remote("RemoteEvent", "TutorialDone")
 remotes.Parent = ReplicatedStorage
 
@@ -346,12 +345,6 @@ local function apply(message)
 		applyToPlayer(message.userId, message.op, message.value)
 	elseif message.type == "announce" then
 		announceRemote:FireAllClients(message.data)
-	elseif message.type == "tell" then
-		for _, player in Players:GetPlayers() do
-			if isAdmin(player) then
-				announceRemote:FireClient(player, message.data)
-			end
-		end
 	elseif message.type == "reset" then
 		world.epoch = message.epoch
 		table.clear(boardCache)
@@ -495,20 +488,6 @@ boardRemote.OnServerInvoke = function(player, kind)
 	end
 	return topRows(false)
 end
-
-local lastTell = {}
-tellRemote.OnServerEvent:Connect(function(player, text)
-	local id = player.UserId
-	if type(text) ~= "string" or #text == 0 or #text > 120 or getProfile(player).muted
-		or os.clock() - (lastTell[id] or 0) < 3 then
-		return
-	end
-	lastTell[id] = os.clock()
-	local clean = filtered(text, id, ADMIN_ID)
-	if clean then
-		broadcast({ type = "tell", data = { kind = "private", from = player.Name, text = clean } })
-	end
-end)
 
 -- the admin's run, shown to everyone else in this server
 framesRemote.OnServerEvent:Connect(function(player, frame)

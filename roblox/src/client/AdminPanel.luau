@@ -18,7 +18,6 @@ local GIFTS = {
 local DURATIONS = { 10, 30, 60, 300 }
 
 local AdminPanel = {}
-AdminPanel.inbox = {} -- private messages sent to the admin
 
 -- screen: the admin Frame. context: { back, isSharing, setSharing }
 function AdminPanel.build(screen, context)
@@ -33,7 +32,6 @@ function AdminPanel.build(screen, context)
 
 	local target, targetName, tab, duration, players = nil, "Everyone", "troll", 2, {}
 	local found -- someone looked up by name
-	local log
 	local render
 
 	local function act(action, value, who)
@@ -90,26 +88,6 @@ function AdminPanel.build(screen, context)
 		renderTargets()
 	end)
 
-	local function renderLog()
-		if not log or not log.Parent then
-			return
-		end
-		log:ClearAllChildren()
-		local rows = 0
-		local function line(text, color)
-			local label = UI.label(log, text, 0, rows * 36, 640, 34, 13, color)
-			label.TextXAlignment = Enum.TextXAlignment.Left
-			rows += 1
-		end
-		for i = #AdminPanel.inbox, 1, -1 do
-			local m = AdminPanel.inbox[i]
-			line(`PRIVATE  {m.from}: {m.text}`, rgb(255, 212, 94))
-		end
-		if rows == 0 then
-			line("No messages yet. Messages players send you show up here.", UI.muted)
-		end
-	end
-
 	local function grid(items)
 		for i, entry in items do
 			local x, y = (i - 1) % 3 * 216, math.floor((i - 1) / 3) * 50
@@ -159,6 +137,12 @@ function AdminPanel.build(screen, context)
 			table.insert(items, sure("EVENT: Double Laser Hour", function()
 				act("double")
 			end))
+			table.insert(items, { "Watch a bot play", function()
+				context.watchBot(0)
+			end })
+			table.insert(items, { "Bot: start at 55s", function()
+				context.watchBot(55)
+			end })
 			table.insert(items, { "Stop all effects", function()
 				act("clear")
 			end, true })
@@ -199,13 +183,10 @@ function AdminPanel.build(screen, context)
 					act("broadcast", box.Text)
 				end
 			end)
-			UI.label(body, "Messages sent to you (newest first)", 0, 48, 640, 22, 15)
-			log = UI.scroll(body, 0, 76, 650, 364)
-			renderLog()
 		end
 	end
 
-	for i, entry in { { "troll", "Trolling" }, { "players", "Players" }, { "gifts", "Gifts" }, { "chat", "Chat" } } do
+	for i, entry in { { "troll", "Trolling" }, { "players", "Players" }, { "gifts", "Gifts" }, { "chat", "Broadcast" } } do
 		UI.button(screen, entry[2], 30 + (i - 1) * 150, 62, 142, 38, function()
 			tab = entry[1]
 			note.Text = `Target: {targetName}`

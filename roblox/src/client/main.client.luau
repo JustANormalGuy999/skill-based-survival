@@ -16,6 +16,7 @@ local Sounds = require(script.Parent.Sounds)
 local Scenery = require(script.Parent.Scenery)
 local Tutorial = require(script.Parent.Tutorial)
 local Daily = require(script.Parent.Daily)
+local Bot = require(script.Parent.Bot)
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 
 local player = Players.LocalPlayer
@@ -37,6 +38,11 @@ local GRAVITY, JUMP, SPEED = 2000, 760, 300
 local DASH_SPEED, DASH_TIME, DASH_COOLDOWN, DASH_SAFE = 1000, 0.14, 0.8, 0.25
 local BEAM, STRIKE = 34, 0.22
 local SLAM_SPEED, SLAM_COOLDOWN, FLASH_TIME = 1600, 1.2, 0.25
+-- HARD MODE: after this many seconds, four lasers at once. Every few seconds the lasers jump up a speed level.
+local HARD = { at = 60, every = 0.55, warn = 0.4, level = 10, boost = 0.2, most = 4 }
+function HARD.levelAt(seconds)
+	return math.clamp((seconds - HARD.at) // HARD.level, 0, HARD.most)
+end
 local PLATFORMS = {
 	{ x = 45, y = 420, w = 230 },
 	{ x = 385, y = 300, w = 190 },
@@ -182,6 +188,9 @@ popup.TextStrokeTransparency = 0.2
 popup.ZIndex = 8
 popup.Visible = false
 local popupLeft = 0
+local countLabel = label(stage, "", 0, 130, W, 100, 80, rgb(255, 68, 89))
+countLabel.Font, countLabel.ZIndex, countLabel.TextStrokeTransparency = Enum.Font.GothamBlack, 8, 0.2
+countLabel.Visible = false
 eventLabel.TextXAlignment = Enum.TextXAlignment.Left
 
 ---------- state ----------
@@ -302,7 +311,7 @@ local function spawnLaser(fake)
 	local angle = kind == "h" and 0 or kind == "v" and math.pi / 2
 		or (random:NextNumber() < 0.5 and 1 or -1) * rand(0.6, 0.95)
 	table.insert(lasers, {
-		x = math.round(x), y = math.round(y), a = angle, age = 0, warn = math.max(0.4, 0.7 - time_ * 0.005),
+		x = math.round(x), y = math.round(y), a = angle, age = 0, warn = time_ >= HARD.at and HARD.warn or math.max(0.4, 0.7 - time_ * 0.005),
 		closest = math.huge, scored = false, fake = fake,
 	})
 end
@@ -512,9 +521,32 @@ local function update(dt)
 		body.y += (SIZE - size) / 2
 		SIZE, HALF = size, size / 2
 	end
-	local laserRate = has("fast") and 2 or 1
+	local laserRate = (has("fast") and 2 or 1) * (1 + HARD.levelAt(time_) * HARD.boost)
 
-	time_ += dt
+	-- reaching HARD MODE stops the clock and clears the lasers for a countdown
+	body.go = (body.go or 0) - dt
+	if body.countdown then
+		local before = math.ceil(body.countdown)
+		body.countdown -= dt
+		if body.countdown <= 0 then
+			body.countdown, body.go, spawnIn = nil, 1, 0.2
+			Sounds.fanfare()
+		elseif math.ceil(body.countdown) ~= before then
+			Sounds.play("warn", 1.3)
+		end
+	else
+		time_ += dt
+		if time_ >= HARD.at and not body.counted and not Tutorial.active then
+			time_, body.counted, body.countdown, shake = HARD.at, true, 6, 14 -- one second of title, then 5 to 1
+			table.clear(lasers)
+			Sounds.fanfare()
+		end
+		if HARD.levelAt(time_) > HARD.levelAt(time_ - dt) then
+			popup.Text = "SPEED UP!"
+			popupLeft, shake = 0.8, 10
+			Sounds.play("perfect", 0.7)
+		end
+	end
 
 	local move = (keys.right and 1 or 0) - (keys.left and 1 or 0)
 	local steer = has("flip") and -move or move
@@ -597,6 +629,8 @@ local function update(dt)
 		spawnIn = 1
 	elseif has("nolasers") then
 		table.clear(lasers)
+	elseif body.countdown then
+		spawnIn = 0.2
 	elseif spawnIn <= 0 then
 		spawnLaser()
 		if has("double") then
@@ -606,10 +640,17 @@ local function update(dt)
 			spawnLaser(true)
 			spawnLaser(true)
 		end
-		if time_ > 8 and random:NextNumber() < math.min(0.5, time_ / 80) then
+		if time_ >= HARD.at then
 			spawnLaser()
+			spawnLaser()
+			spawnLaser()
+			spawnIn = HARD.every
+		else
+			if time_ > 8 and random:NextNumber() < math.min(0.5, time_ / 80) then
+				spawnLaser()
+			end
+			spawnIn = math.max(0.3, 0.9 * math.exp(-time_ / 40))
 		end
-		spawnIn = math.max(0.3, 0.9 * math.exp(-time_ / 40))
 		Sounds.play("warn", rand(0.95, 1.05))
 	end
 	for _, l in lasers do
@@ -671,7 +712,7 @@ end
 
 ---------- menus ----------
 local menuPicture, lockerPicture
-local tellBox, adminButton, soundButton
+local adminButton, soundButton
 
 local function toggleSound()
 	Sounds.muted = not Sounds.muted
@@ -734,17 +775,8 @@ Tutorial.init(stage, function()
 end)
 button(menu, "How to Play", 790, 66, 150, 38, Tutorial.play, 14)
 soundButton = button(menu, "Sound: On (M)", 790, 20, 150, 38, toggleSound, 14)
-tellBox = UI.input(menu, "Private message to the admin (press Enter)", 300, 494, 360, 38)
-tellBox.FocusLost:Connect(function(enter)
-	if enter and tellBox.Text ~= "" then
-		remotes.Tell:FireServer(string.sub(tellBox.Text, 1, 120))
-		tellBox.Text = ""
-		tellBox.PlaceholderText = "Sent!"
-	end
-end)
 label(menu, "Move: A / D or arrows  •  Jump: W or Space  •  Slam: S or down  •  Dash: Shift or left click  •  Pause: P", 0, 548, W, 24, 14, UI.muted)
 
-label(menu, "Messages you send here go to the game owner.", 0, 574, W, 20, 12, UI.muted)
 
 local over = screen("over", 0.18)
 label(over, "ZAPPED", 0, 108, W, 50, 36, rgb(255, 68, 89))
@@ -952,6 +984,13 @@ local function setSharing(on)
 end
 local admin = screen("admin", 0.03)
 renderAdmin = AdminPanel.build(admin, {
+	-- from: the time on the clock the bot starts at
+	watchBot = function(from)
+		startRun()
+		body.bot = { think = 0 }
+		time_ = from
+		bestLabel.Text = "🤖 BOT PLAYING"
+	end,
 	back = function()
 		setState(returnTo)
 	end,
@@ -974,7 +1013,7 @@ finish = function()
 		end
 	end
 	local seconds = math.floor(time_ * 100) / 100
-	local newBest = seconds > profile.stats.best
+	local newBest = not body.bot and seconds > profile.stats.best
 	finalTime.Text = string.format("%.2fs", seconds)
 	if tainted then
 		finalNote.Text = "Admin effects were on, so this run doesn't count."
@@ -986,6 +1025,11 @@ finish = function()
 	setState("over")
 	if newBest and not tainted then
 		Sounds.fanfare()
+	end
+
+	if body.bot then -- a bot's run is just for watching: it never reaches the server
+		finalNote.Text = "That was the bot, so this run doesn't count."
+		return
 	end
 
 	local ok, updated, rank, completed = pcall(function()
@@ -1030,13 +1074,6 @@ local bannerFace = picture(banner, 10, 9, 72, 72)
 local bannerCount = 0
 
 remotes.Announce.OnClientEvent:Connect(function(message)
-	if message.kind == "private" then
-		table.insert(AdminPanel.inbox, message)
-		if #AdminPanel.inbox > 30 then
-			table.remove(AdminPanel.inbox, 1)
-		end
-		message = { kind = "private", from = `Private message from {message.from}`, text = message.text }
-	end
 	local shout = message.kind == "shoutout"
 	bannerFrom.Text = shout and `{message.from} says` or message.from
 	bannerText.Text = shout and `📣 SHOUTOUT TO {message.text}! 📣` or message.text
@@ -1258,14 +1295,23 @@ local function draw()
 	if state == "menu" then
 		preview(menuPicture, 128, 128, 44)
 		adminButton.Visible = profile.admin == true
-		tellBox.Visible = not profile.admin
 	elseif state == "locker" then
 		preview(lockerPicture, 220, 220, 70)
 	end
 	stopButton.Visible = sharing
 
+	local counting = (state == "play" or state == "pause") and (body.countdown ~= nil or (body.go or 0) > 0)
+	countLabel.Visible = counting and state == "play"
+	if counting then
+		local n = body.countdown
+		countLabel.Text = not n and "GO!" or n > 5 and "HARD MODE" or tostring(math.ceil(n))
+	end
+
 	local left = math.ceil((effects.double or 0) - os.clock())
-	eventLabel.Text = left > 0 and string.format("⚡ DOUBLE LASERS %d:%02d", left // 60, left % 60) or ""
+	local hard = time_ >= HARD.at and (state == "play" or state == "dying" or state == "pause")
+	timerLabel.TextColor3 = hard and rgb(255, 68, 89) or UI.text
+	eventLabel.Text = left > 0 and string.format("⚡ DOUBLE LASERS %d:%02d", left // 60, left % 60)
+		or hard and `🔥 HARD MODE  •  SPEED {1 + HARD.levelAt(time_)}` or ""
 end
 
 ---------- input ----------
@@ -1387,6 +1433,32 @@ if UserInputService.TouchEnabled then
 	end
 end
 
+---------- bot ----------
+-- presses the same controls a player would
+local function driveBot(dt)
+	body.bot.think -= dt
+	if body.bot.think > 0 then
+		return
+	end
+	body.bot.think = Bot.EVERY
+	local act = Bot.plan({
+		size = SIZE, pad = pad, width = W, floor = GROUND.y, surfaces = SURFACES, beam = BEAM, strike = STRIKE,
+		gravity = GRAVITY, jump = JUMP, speed = SPEED, slamSpeed = SLAM_SPEED,
+		dashSpeed = DASH_SPEED, dashTime = DASH_TIME, dashSafe = DASH_SAFE,
+		laserSpeed = 1 + HARD.levelAt(time_) * HARD.boost,
+	}, body, lasers)
+	keys.left, keys.right = act.move < 0, act.move > 0
+	if act.jump then
+		body.buffer = 0.12
+	end
+	keys.jump = act.jump == true
+	if act.dash then
+		dash()
+	elseif act.slam then
+		press("slam")
+	end
+end
+
 ---------- loop ----------
 local STEP = 1 / 120
 local acc = 0
@@ -1394,6 +1466,9 @@ setState("menu")
 RunService.RenderStepped:Connect(function(dt)
 	acc += math.min(dt, 0.1)
 	while acc >= STEP do
+		if state == "play" and body.bot then
+			driveBot(STEP)
+		end
 		if state ~= "pause" then
 			update(STEP)
 		end
