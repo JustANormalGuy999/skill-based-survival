@@ -696,6 +696,9 @@ local function update(dt)
 				end
 				continue
 			end
+			if l.dodged then -- you already dashed through this one, so it can't hurt you or use up a shield
+				continue
+			end
 			local gap = clearance(l)
 			if gap < 0 then
 				if not Tutorial.active then
